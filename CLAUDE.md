@@ -46,18 +46,21 @@ WhatsThePoint.jl uses a hierarchical type system for representing point clouds:
 1. **PointSurface** - Points with normals and areas representing a surface
 2. **PointBoundary** - Collection of named surfaces forming a boundary
 3. **PointVolume** - Interior volume points
-4. **PointCloud** - Combines boundary and volume into a complete point cloud (mutable)
+4. **PointCloud** - Combines boundary, volume and topology into a complete point cloud
 
 All types inherit from `Domain{M,C}` where `M<:Manifold` and `C<:CRS` (coordinate reference system) from the Meshes.jl ecosystem. This parameterization enables type stability and proper dispatch.
 
 ### Key Design Patterns
 
 - **Composition over inheritance:** Types build on each other (surfaces → boundary → cloud)
-- **Immutability:** PointSurface is immutable; PointCloud is mutable for iterative construction
+- **Immutability:** All types are immutable structs. Functions that return a new cloud copy the boundary, so clouds never share mutable state
 - **Mutation convention:** Geometry creation/transformation is functional (returns new objects). Metadata reorganization and derived-quantity recomputation (`split_surface!`, `orient_normals!`, `rebuild_topology!`) mutates in-place, indicated by `!`.
 - **StructArrays:** Surface elements stored as StructArray for cache-friendly memory layout
 - **Heavy parallelization:** Uses OhMyThreads (tmap, tmapreduce) throughout
-- **Full unit support:** Unitful.jl integrated across all operations
+- **Units:** Unitful.jl at the API. Trees and samplers work on bare numbers in the geometry's length unit; `_NumericSpacing` (spacings) and `_raw_point`/`_extract_vertex` (points) are the only crossings, and both convert. Never `ustrip` without a target unit
+- **Randomness:** every random step takes `rng`; never draw from a shared generator inside a threaded loop
+- **Errors:** always throw a specific exception that says what to do. `nothing` is never a failure signal, and `@assert` is only for internal invariants
+- **No printing:** library code uses `@debug`, `@info` and `@warn`, never `println` (except the `verbose` probes `suggest_spacing` and `geometry_info`)
 
 ## Core Components
 
@@ -70,9 +73,9 @@ All types inherit from `Domain{M,C}` where `M<:Manifold` and `C<:CRS` (coordinat
 
 ### Geometry Operations (`src/`)
 - `normals.jl` - Normal computation using PCA and orientation via MST+DFS (Hoppe 1992)
-- `isinside.jl` - Point-in-polygon/volume tests (2D: winding number, 3D: Green's function)
+- `isinside.jl` - Point-in-polygon/volume tests (2D: closed loops with nesting parity, 3D: Green's function); `_closed_loops` joins open 2D pieces
+- `surface_operations.jl` - Split and combine surfaces; everything that can fail runs before the one mutating step
 - `shadow.jl` - Shadow point generation
-- `surface_operations.jl` - Split, combine, add surfaces to boundaries
 - `surface_sampling.jl` - Graded Poisson-disk sampling of triangle-mesh surfaces (`sample_surface`, `PointBoundary(mesh, spacing)`)
 
 ### Orthtree Spatial Indexing (`src/octree/`)
@@ -88,21 +91,22 @@ Four algorithms available with **important 2D vs 3D considerations:**
 - **SlakKosec** (3D only, 3D default) - `algorithms/slak_kosec.jl`
 - **VanDerSandeFornberg** (3D only) - `algorithms/vandersande_fornberg.jl`
 - **FornbergFlyer** (2D only, `ConstantSpacing` only) - `algorithms/fornberg_flyer.jl`
-- **Orthtree** (2D & 3D, 2D default) - `algorithms/octree.jl` — dual-tree spacing-driven adaptive fill; default `:bridson` placement runs a global graded Poisson-disk front seeded from the boundary, with auto-estimated `max_points` and optional gradient-limited spacing (`max_growth`) (this is a discretization *algorithm*; not to be confused with `TriangleOctree`/`SegmentQuadtree`, spatial *data structures*)
+- **Orthtree** (2D & 3D, 2D default) - `algorithms/orthtree.jl` — dual-tree spacing-driven adaptive fill with a global graded Poisson-disk front (`algorithms/bridson.jl`) seeded from the boundary, and optional gradient-limited spacing (`max_growth`, `algorithms/gradient_limit.jl`) (this is a discretization *algorithm*; not to be confused with `TriangleOctree`/`SegmentQuadtree`, spatial *data structures*)
 
-Spacing types in `spacings.jl`: ConstantSpacing, LogLike, BoundaryLayerSpacing (variable spacings require non-empty boundary points; KDTree-accelerated). `spacing_guidance.jl` provides `suggest_spacing` (geometry probe recommending h_ceiling/h_baseline/h_fine) and the bridson coarse-spacing clamp-and-warn guard.
+A new algorithm is a subtype of `AbstractNodeGenerationAlgorithm` with a method of `fill_volume`.
+
+Spacing types in `spacings.jl`: ConstantSpacing, LogLike, BoundaryLayerSpacing (the last two measure distance to the boundary with a KDTree). Entry points take anything `_as_spacing` accepts: a length, a function of position, or an `AbstractSpacing`. `spacing_guidance.jl` provides `suggest_spacing` (geometry probe recommending h_ceiling/h_baseline/h_fine) and the bridson coarse-spacing clamp-and-warn guard.
 
 ### Optimization (`src/`)
 - `repel.jl` - Node repulsion algorithm (Miotti 2023) for improving point distribution quality
 - `repel_forces.jl` - Force laws for `repel` (`ClippedSpacingForce` default, `InverseDistanceForce`, `SpacingEquilibriumForce`, `StrongSpacingForce`)
 
 ### IO & Utilities (`src/`)
-- `io.jl` - Mesh import with required units (`import_mesh`, `import_surface`, `geometry_info`), `save`, `export_vtk`
-- `metrics.jl` - Distribution quality metrics (`metrics`, `spacing_metrics`, `spacing_fidelity_metrics`)
-- `geometry.jl` - `centroid` and `boundingbox` for raw point collections
-- `points.jl` - Point utilities (`emptyspace`)
-- `neighbors.jl` - Meshes.jl search API (`KNearestSearch`, `search`, `searchdists`) over cloud types
-- `utils.jl` - Internal helpers (permutation and range utilities)
+- `io.jl` - Mesh import with required units (`import_mesh`, `import_surface`, `geometry_info`) and `export_vtk`
+- `metrics.jl` - Distribution quality metrics (`metrics`, `spacing_metrics`)
+- `geometry.jl` - Internal centroid and bounding box of raw point collections
+- `neighbors.jl` - k-nearest-neighbor queries on bare coordinates (`_knn` excludes the point itself, `_neighborhoods` includes it)
+- `utils.jl` - Stripping points to bare coordinates, angles between normals
 
 ## Important Technical Details
 
@@ -116,26 +120,26 @@ WhatsThePoint.jl currently supports **Euclidean manifolds only** (`𝔼{2}` and 
 - `isinside` (Green's function) - Euclidean norms
 - `generate_shadows` - Euclidean vector arithmetic
 
-**Coordinate Systems:** Any CRS is supported on Euclidean manifolds (Cartesian, Cylindrical, Polar, etc.). The Euclidean requirement is about geometric structure (flat space), not coordinate representation.
+**Coordinate Systems:** Points must be Cartesian (2D or 3D, any length unit); `discretize` rejects anything else.
 
 **Future Extensions:** The type system is designed to support non-Euclidean geometries through multiple dispatch. To add spherical/hyperbolic manifolds, implement manifold-specific methods with appropriate geodesic operations.
 
 ### 2D vs 3D Algorithm Differences
 The discretization algorithms are dimension-specific:
-- 2D geometries: `Orthtree(bnd; spacing)` (default; graded spacing OK) or `FornbergFlyer()` (`ConstantSpacing` only)
-- 3D geometries: Use `SlakKosec()` (default), `VanDerSandeFornberg()` (`ConstantSpacing` only), or `Orthtree(mesh; spacing)`
+- 2D geometries: `Orthtree(bnd)` (default; graded spacing OK) or `FornbergFlyer()` (`ConstantSpacing` only)
+- 3D geometries: Use `SlakKosec()` (default), `VanDerSandeFornberg()` (`ConstantSpacing` only), or `Orthtree(mesh)`
 
 ### Normal Orientation Strategy
 Normal computation and orientation uses a two-step process (Hoppe 1992):
 1. Compute normals via PCA on local neighborhoods
 2. Orient consistently using minimum spanning tree with DFS traversal
 
-This approach handles arbitrary surface topologies without requiring manifold assumptions.
+Orientation runs over the whole boundary, because a single face does not show which side is out. Boundaries from a mesh use the faces' winding instead.
 
 ### Point-in-Volume Testing
 Different algorithms for different dimensions:
-- **2D:** Winding number algorithm, or `SegmentQuadtree`-accelerated O(1) queries
-- **3D:** Green's function approach, or `TriangleOctree`-accelerated O(1) queries for large meshes
+- **2D:** Closed loops with nesting parity, or `SegmentQuadtree`-accelerated queries
+- **3D:** Green's function over the boundary points (unreliable closer to the wall than the boundary spacing), or an exact `TriangleOctree` query when the mesh is available
 
 ### Surface Import Behavior
 When importing meshes (e.g., STL files), the package uses **face centers** as boundary points, not vertices. This is important for understanding point distributions after import. To place boundary points at a prescribed spacing instead of the tessellation's, use `PointBoundary(mesh, spacing)` — graded Poisson-disk sampling of the continuous surface (`sample_surface`).
@@ -148,7 +152,7 @@ PointCloud, PointSurface, and PointVolume all support optional topology storing 
 # Add k-nearest neighbor topology (returns new cloud)
 cloud = set_topology(cloud, KNNTopology, 21)
 
-# Or radius-based topology
+# Or radius-based topology (a length, a spacing, or a function of position)
 cloud = set_topology(cloud, RadiusTopology, 2mm)
 
 # Surface-level topology (local indices)
@@ -167,7 +171,7 @@ hastopology(cloud)  # true if topology exists
 ```
 
 **Key behaviors:**
-- `NoTopology` is the default (backwards compatible)
+- `NoTopology` is the default
 - Topology is built eagerly when `set_topology` is called
 - All operations return new objects (immutable design for AD compatibility)
 - `repel` returns new cloud with `NoTopology` (points moved)
@@ -199,9 +203,7 @@ boundary = PointBoundary("path/to/file.stl", u"m")
 spacing = ConstantSpacing(1m)
 
 # Discretize volume (choose algorithm based on dimensionality)
-cloud = discretize(boundary, spacing;
-                   alg=VanDerSandeFornberg(),
-                   max_points=100_000)
+cloud = discretize(boundary, spacing; alg=Orthtree(import_mesh("path/to/file.stl", u"m")))
 ```
 
 ### Surface Splitting by Normal Angle
@@ -211,7 +213,8 @@ cloud = discretize(boundary, spacing;
 split_surface!(boundary, 75°)
 
 # This modifies the boundary in-place, creating new named surfaces
-# based on normal discontinuities
+# based on normal discontinuities. On a cloud, call it on the cloud itself so
+# that its topology is rebuilt
 ```
 
 ### Node Repulsion Optimization
@@ -221,7 +224,7 @@ split_surface!(boundary, 75°)
 cloud = repel(cloud, spacing; β=0.2, max_iters=1000)
 
 # Boundary-aware repulsion (3D only) — all points move, escaped points projected back
-octree = TriangleOctree(import_mesh("model.stl", u"m"); classify_leaves=true)
+octree = TriangleOctree(import_mesh("model.stl", u"m"))
 cloud = repel(cloud, spacing, octree; β=0.2, max_iters=1000)
 
 # Production configuration: standoff kicks + quality-based stopping
@@ -233,6 +236,7 @@ cloud = repel(cloud, spacing, octree;
 
 Key keywords (see the `repel` docstrings for the full list):
 
+- `α` — dimensionless step size, a fraction of the local spacing (default 0.05)
 - `force_model = ClippedSpacingForce(β)` — default force: repulsion-only with
   compact support, so a cloud that already satisfies the Poisson-disk
   criterion is preserved or improved (never re-packed). The previous default
@@ -271,12 +275,12 @@ visualize(boundary; markersize=0.15)
 - `combine_surfaces!` - Merge multiple surfaces into one
 - `compute_normals` / `orient_normals!` - Normal vector handling
 - `repel` - Optimize point distribution via node repulsion; two methods: `repel(cloud, spacing)` volume-only, `repel(cloud, spacing, octree)` boundary-projected (returns new cloud)
-- `isinside` - Test if point is inside domain
-- `metrics` / `spacing_metrics` / `spacing_fidelity_metrics` - Distribution quality (separation, fill, mesh ratio, d_NN/h statistics)
+- `isinside` - Test if points are inside the domain (pass many at once)
+- `metrics` / `spacing_metrics` - Distribution quality (separation, fill, mesh ratio, d_NN/h statistics)
 - `import_mesh` / `import_surface` - Load from STL/mesh files (via GeoIO.jl) with a required unit that reinterprets the raw coordinates; `geometry_info` probes raw extents first
-- `save` - Save to file (`:jld2` default, or `:vtk` format)
 - `export_vtk` - ParaView `.vtu` export with point_type/surface_id and optional solution fields
-- `visualize` - Makie-based visualization
+- `visualize` - Makie-based visualization (2D and 3D)
+- `fill_volume` - Method to define for a new discretization algorithm
 - `set_topology` - Build point connectivity and return new object
 - `rebuild_topology!` - Rebuild topology in place with same parameters
 - `neighbors` - Access point neighborhoods from topology
@@ -289,7 +293,8 @@ Tests use `TestItemRunner.jl` with `@testitem` macros:
 test/
 ├── runtests.jl                  # Main orchestrator (@run_package_tests)
 ├── testsetup.jl                 # Common imports and test data (CommonImports, TestData, OctreeTestData)
-├── points.jl                    # Point utilities tests
+├── api.jl                       # rng, extension hook, export clashes, visualize
+├── units.jl                     # Results do not depend on the length unit
 ├── normals.jl                   # Normal computation tests
 ├── surface.jl                   # PointSurface tests
 ├── boundary.jl                  # PointBoundary tests
@@ -304,7 +309,6 @@ test/
 ├── repel.jl                     # Node repulsion tests
 ├── shadow.jl                    # Shadow point tests
 ├── surface_operations.jl        # Split/combine surface tests
-├── neighbors.jl                 # Neighbor query tests
 ├── metrics.jl                   # Distribution metrics tests
 ├── utils.jl                     # Utility function tests
 ├── io.jl                        # Import/export tests
@@ -328,7 +332,7 @@ test/
 
 `.github/workflows/CI.yml` runs on Ubuntu with Julia 1.10, 1.11, and 1.12 across a 1- and 2-thread matrix. Tests trigger on pushes to main, tags, and PRs (excluding docs/license changes).
 
-Documentation builds via `documenter.yml`, which also runs doctests, and deploys to GitHub Pages. It runs on pushes to main, on tags, on PRs, and via `workflow_dispatch`; tag runs are what publish the `stable` docs, so they depend on TagBot pushing the tag over SSH with the `DOCUMENTER_KEY` deploy key (a `GITHUB_TOKEN`-created tag would not trigger any workflow). Other workflows: `downgrade.yml` (lower-bound compat tests), `format.yml` (format check), `TagBot.yml`, `dependabot-automerge.yml`.
+Documentation builds via `documenter.yml`, which also runs doctests, and deploys to GitHub Pages. It runs on pushes to main, on tags, on PRs, and via `workflow_dispatch`; tag runs are what publish the `stable` docs, so they depend on TagBot pushing the tag over SSH with the `DOCUMENTER_KEY` deploy key (a `GITHUB_TOKEN`-created tag would not trigger any workflow). Other workflows: `downgrade.yml` (lower-bound compat tests), `format.yml` (format check), `TagBot.yml`, `dependabot-automerge.yml` (GitHub Actions updates only; Julia compat bumps need a person).
 
 
 # Julia Best Practices

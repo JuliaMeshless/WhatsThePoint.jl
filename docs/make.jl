@@ -19,6 +19,7 @@ makedocs(;
         "Getting Started" => [
             "Quick Start" => "quickstart.md",
             "Guide" => "guide.md",
+            "Migrating to 0.4" => "migration.md",
         ],
         "Manual" => [
             "Concepts" => "concepts.md",
