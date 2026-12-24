@@ -8,6 +8,7 @@ and a method of `WhatsThePoint.fill_volume`.
 abstract type AbstractNodeGenerationAlgorithm end
 
 # Discretization algorithms
+include("algorithms/height_field.jl")
 include("algorithms/fornberg_flyer.jl")
 include("algorithms/vandersande_fornberg.jl")
 include("algorithms/slak_kosec.jl")

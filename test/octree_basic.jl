@@ -157,19 +157,17 @@ end
 
     # Neighbor in +x direction should be (1,0,0)
     neighbors_x = find_neighbor(octree, first_child, 2)  # +x direction
-    @test length(neighbors_x) == 1
-    @test octree.cell[neighbors_x[1]] == SVector(1, 0, 0) &&
-        octree.level[neighbors_x[1]] == 2
+    @test octree.cell[neighbors_x] == SVector(1, 0, 0) &&
+        octree.level[neighbors_x] == 2
 
     # Neighbor in +y direction should be (0,1,0)
     neighbors_y = find_neighbor(octree, first_child, 4)  # +y direction
-    @test length(neighbors_y) == 1
-    @test octree.cell[neighbors_y[1]] == SVector(0, 1, 0) &&
-        octree.level[neighbors_y[1]] == 2
+    @test octree.cell[neighbors_y] == SVector(0, 1, 0) &&
+        octree.level[neighbors_y] == 2
 
     # Neighbor in -x direction should be empty (boundary)
     neighbors_boundary = find_neighbor(octree, first_child, 1)  # -x direction
-    @test isempty(neighbors_boundary)
+    @test neighbors_boundary == 0
 end
 
 @testitem "SpatialOctree Element Storage" setup = [CommonImports] begin
@@ -363,8 +361,8 @@ end
     ) == false
 end
 
-@testitem "SpatialOctree find_boxes_at_coords edge cases" setup = [CommonImports] begin
-    using WhatsThePoint: SpatialOctree, subdivide!, find_neighbor, find_boxes_at_coords
+@testitem "SpatialOctree find_box edge cases" setup = [CommonImports] begin
+    using WhatsThePoint: SpatialOctree, subdivide!, find_neighbor, find_box
 
     origin = SVector(0.0, 0.0, 0.0)
     octree = SpatialOctree{Int, Float64}(origin, 10.0)
@@ -374,44 +372,42 @@ end
 
     # --- Line 448: exact match at target level ---
     # Search for (1,0,0) at level 2 — navigates root→child 2 and matches
-    result = find_boxes_at_coords(octree, 1, 0, 0, 2)
-    @test result == [children_L1[2]]
-    @test octree.cell[result[1]] == SVector(1, 0, 0) &&
-        octree.level[result[1]] == 2
+    result = find_box(octree, SVector(1, 0, 0), 2)
+    @test result == children_L1[2]
+    @test octree.cell[result] == SVector(1, 0, 0) &&
+        octree.level[result] == 2
 
     # Also verify via find_neighbor: grandchild (1,0,0,4) looking -x → (0,0,0,4)
     result = find_neighbor(octree, children_L2[2], 1)  # (1,0,0,4), -x direction
-    @test length(result) == 1
-    @test octree.cell[result[1]] == SVector(0, 0, 0) &&
-        octree.level[result[1]] == 4
+    @test octree.cell[result] == SVector(0, 0, 0) &&
+        octree.level[result] == 4
 
     # --- Line 412: neighbor outside domain ---
     # Grandchild (0,0,0,4) looking -x: i_n = -1 → outside domain
     result = find_neighbor(octree, children_L2[1], 1)
-    @test isempty(result)
+    @test result == 0
 
     # Also test other boundary directions
     result = find_neighbor(octree, children_L2[1], 3)  # -y: j_n = -1
-    @test isempty(result)
+    @test result == 0
     result = find_neighbor(octree, children_L2[1], 5)  # -z: k_n = -1
-    @test isempty(result)
+    @test result == 0
 
     # --- Line 468: target coords outside root's subtree ---
     # Direct call with coords (2,0,0) at level 2 — root is (0,0,0,1),
     # scale_factor=2, i_scaled=2÷2=1 != root.i=0 → Int[]
-    result = find_boxes_at_coords(octree, 2, 0, 0, 2)
-    @test isempty(result)
+    result = find_box(octree, SVector(2, 0, 0), 2)
+    @test result == 0
 
-    result = find_boxes_at_coords(octree, 0, 2, 0, 2)
-    @test isempty(result)
+    result = find_box(octree, SVector(0, 2, 0), 2)
+    @test result == 0
 
     # --- Coarser neighbor: leaf covers target region (line 456) ---
     # Grandchild (1,0,0,4) looking +x: i_n=2, N=4, within domain (2 < 4)
     # Navigates to child (1,0,0,2) which is a leaf → returns coarser box
     result = find_neighbor(octree, children_L2[2], 2)  # +x
-    @test length(result) == 1
-    @test octree.cell[result[1]] == SVector(1, 0, 0) &&
-        octree.level[result[1]] == 2
+    @test octree.cell[result] == SVector(1, 0, 0) &&
+        octree.level[result] == 2
 end
 
 @testitem "SpatialTree quadtree (N=2) genericity" setup = [CommonImports] begin

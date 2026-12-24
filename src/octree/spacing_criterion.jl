@@ -207,24 +207,16 @@ end
 Classify node tree leaves as interior, boundary, or exterior using the
 geometry index's `classify_point` seam method.
 
-Downstream sampling accepts every point of a `LEAF_INTERIOR` leaf without testing it, and
-rejects every point of a `LEAF_EXTERIOR` one. The point samples alone cannot justify that: a
-hole or a thin arm can pass between them. Any leaf that overlaps a geometry leaf holding
-boundary elements is therefore a `LEAF_BOUNDARY` leaf.
+A hole or a thin arm can pass between the center and corners of a leaf, so a leaf counts as
+holding surface when it overlaps any geometry leaf that holds boundary elements.
 
 # Returns
 Vector of `Int8` classifications indexed by node-tree box index.
 """
 function classify_node_octree(node_tree, geometry)
-    query(pt, tol) = classify_point(geometry, pt, tol)
-    classification = classify_leaves!(node_tree, query)
-
     tree = geometry_tree(geometry)
     is_occupied(leaf) = !isempty(tree.element_lists[leaf])
-    leaves = all_leaves(node_tree)
-    near_surface = tmap(leaves) do leaf
-        any_leaf_overlapping(tree, box_bounds(node_tree, leaf)..., is_occupied)
-    end
-    classification[leaves[near_surface]] .= LEAF_BOUNDARY
-    return classification
+    near_surface(leaf) = any_leaf_overlapping(tree, box_bounds(node_tree, leaf)..., is_occupied)
+    query(pt, tol) = classify_point(geometry, pt, tol)
+    return classify_leaves!(node_tree, query, near_surface)
 end

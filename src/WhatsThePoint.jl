@@ -119,7 +119,20 @@ using PrecompileTools
         mesh = import_mesh(joinpath(@__DIR__, "precompile_tools_dummy.stl"), m)
         b = PointBoundary(mesh)
         split_surface!(b, 75°)
-        cloud = discretize(b, ConstantSpacing(1m); alg = VanDerSandeFornberg())
+        octree = TriangleOctree(mesh)
+        h = suggest_spacing(mesh; verbose = false).h_baseline
+        b = PointBoundary(mesh, h)
+        discretize(b, h; alg = SlakKosec(octree))
+        cloud = discretize(b, h; alg = Orthtree(octree))
+        # Quiet: a relaxation this short always warns that it was cut off.
+        Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+            repel(cloud, h; max_iters = 2)
+            repel(cloud, h, octree; max_iters = 2)
+        end
+        set_topology(cloud, KNNTopology, 5)
+
+        square = PointBoundary(Point.([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]))
+        discretize(square, 0.2m)
     end
 end
 

@@ -29,7 +29,8 @@ function fill_volume(
     pdp = Meshes.vertices(pdp_grid)
     T = CoordRefSystems.mactype(C)
     heights = rand(rng, T, length(pdp)) * h * 0.01 .+ coords(minimum(bbox)).z
-    _, current_id = findmin(heights)
+    lowest = _BlockMinima(heights)
+    current_id = argmin(lowest)
     p = pdp[current_id]
     new_points = Point{𝔼{3}, C}[]
 
@@ -50,9 +51,8 @@ function fill_volume(
         new_heights = @. sqrt(r^2 - xydist^2) + heights[current_id]
         heights[inside_ids] .= max.(new_heights, heights[inside_ids])
 
-        # naive search
-        # TODO implement moving window search
-        _, current_id = findmin(heights)
+        _update!(lowest, inside_ids)
+        current_id = argmin(lowest)
 
         p = pdp[current_id]
         c = coords(p)

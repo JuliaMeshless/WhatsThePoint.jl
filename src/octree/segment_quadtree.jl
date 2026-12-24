@@ -481,7 +481,7 @@ function _classify_leaves(
         return _leaf_class_from_signed_distance(sd, tol)
     end
 
-    return _force_occupied_boundary!(classify_leaves!(tree, segment_query), tree)
+    return classify_leaves!(tree, segment_query, leaf -> !isempty(tree.element_lists[leaf]))
 end
 
 # ============================================================================
