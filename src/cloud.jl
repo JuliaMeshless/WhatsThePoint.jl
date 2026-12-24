@@ -1,5 +1,5 @@
 """
-    struct PointCloud{M,C,T} <: Domain{M,C}
+    struct PointCloud{M,C,T,V} <: Domain{M,C}
 
 A point cloud with optional topology (connectivity).
 
@@ -7,10 +7,11 @@ A point cloud with optional topology (connectivity).
 - `M<:Manifold` - manifold type
 - `C<:CRS` - coordinate reference system
 - `T<:AbstractTopology` - topology type for cloud-level connectivity
+- `V<:PointVolume{M,C}` - type of the volume
 """
-struct PointCloud{M <: Manifold, C <: CRS, T <: AbstractTopology} <: Domain{M, C}
+struct PointCloud{M <: Manifold, C <: CRS, T <: AbstractTopology, V <: PointVolume{M, C}} <: Domain{M, C}
     boundary::PointBoundary{M, C}
-    volume::PointVolume{M, C}
+    volume::V
     topology::T
 end
 
@@ -103,17 +104,16 @@ function Base.setindex!(cloud::PointCloud, surf::PointSurface, name::Symbol)
     rebuild_topology!(cloud)
     return nothing
 end
-function Base.getindex(cloud::PointCloud, index::Int)
+function Base.getindex(cloud::PointCloud{M, C}, index::Int) where {M, C}
     component, local_idx = global_to_local(cloud, index)
     if component === :volume
         return volume(cloud)[local_idx]
     else
-        return points(cloud[component])[local_idx]
+        return points(cloud[component])[local_idx]::Point{M, C}
     end
 end
-function Base.iterate(cloud::PointCloud, state = 1)
-    return state > length(cloud) ? nothing : (cloud[state], state + 1)
-end
+Base.eltype(::Type{<:PointCloud{M, C}}) where {M, C} = Point{M, C}
+Base.iterate(cloud::PointCloud, state = (points(cloud), 1)) = _iterate_points(state...)
 Base.names(cloud::PointCloud) = names(boundary(cloud))
 
 to(cloud::PointCloud) = to.(points(cloud))
@@ -245,8 +245,8 @@ end
 
 Return vector of all points (boundary + volume).
 """
-function points(cloud::PointCloud)
-    return vcat(points(boundary(cloud)), points(volume(cloud)))
+function points(cloud::PointCloud{M, C}) where {M, C}
+    return convert(Vector{Point{M, C}}, vcat(points(boundary(cloud)), points(volume(cloud))))
 end
 function Meshes.nelements(cloud::PointCloud)
     return Meshes.nelements(boundary(cloud)) + Meshes.nelements(volume(cloud))

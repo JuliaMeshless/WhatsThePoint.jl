@@ -104,22 +104,20 @@ function _bridson_separated(
 end
 
 """
-    _bridson_inside(c, node_tree, classification, geometry) -> Bool
+    _leaf_class(c, node_tree, classification, geometry) -> Int8
 
-Domain test for a Bridson candidate: interior node-tree leaves are accepted outright, boundary leaves get an
-exact `isinside` check, exterior leaves (and anything outside the geometry
-bbox) are rejected.
+Class of the node-tree leaf holding a Bridson candidate; exterior outside the geometry's
+bounding box.
 """
-@inline function _bridson_inside(
-        c::SVector{N, T}, node_tree, classification, geometry,
-    ) where {N, T}
+@inline function _leaf_class(c::SVector, node_tree, classification, geometry)
     gmin, gmax = domain_bounds(geometry)
-    (any(c .<= gmin) || any(c .>= gmax)) && return false
-    cls = classification[find_leaf(node_tree, c)]
-    cls == LEAF_INTERIOR && return true
-    cls == LEAF_BOUNDARY && return isinside(c, geometry)
-    return false
+    (any(c .<= gmin) || any(c .>= gmax)) && return LEAF_EXTERIOR
+    return classification[find_leaf(node_tree, c)]
 end
+
+"Exact domain test, needed only in boundary leaves: the other classes are decided."
+@inline _is_inside_leaf(c, class, geometry) =
+    class == LEAF_INTERIOR || (class == LEAF_BOUNDARY && isinside(c, geometry))
 
 """
     _non_exterior_leaves(node_tree, classification) -> Vector{Int}
@@ -219,7 +217,7 @@ function _generate_bridson(
             cls = classification[leaf_idx]
             (want_interior ? cls == LEAF_INTERIOR : cls == LEAF_BOUNDARY) || continue
             c = box_center(node_tree, leaf_idx)
-            _bridson_inside(c, node_tree, classification, geometry) || continue
+            _is_inside_leaf(c, cls, geometry) || continue
             push!(pts, c)
             push!(rs, f * _spacing_value(T, spacing, c))
             _grid_insert!(grid, c)
@@ -238,9 +236,13 @@ function _generate_bridson(
             ρ = rs[a] * (1 + rand(rng, T))
             d = randn(rng, SVector{N, T})
             c = pts[a] + ρ * (d / norm(d))
-            _bridson_inside(c, node_tree, classification, geometry) || continue
+            # Cheapest test first; most candidates fail the separation test, and the exact
+            # inside test costs a nearest-triangle search.
+            class = _leaf_class(c, node_tree, classification, geometry)
+            class == LEAF_EXTERIOR && continue
             r_c = f * _spacing_value(T, spacing, c)
             _bridson_separated(grid, pts, rs, c, r_c) || continue
+            _is_inside_leaf(c, class, geometry) || continue
             push!(pts, c)
             push!(rs, r_c)
             _grid_insert!(grid, c)
@@ -268,9 +270,11 @@ function _generate_bridson(
             ρ = rs[a] * (1 + rand(rng, T))
             d = randn(rng, SVector{N, T})
             c = pts[a] + ρ * (d / norm(d))
-            _bridson_inside(c, node_tree, classification, geometry) || continue
+            class = _leaf_class(c, node_tree, classification, geometry)
+            class == LEAF_EXTERIOR && continue
             r_c = f * _spacing_value(T, spacing, c)
             _bridson_separated(grid, pts, rs, c, r_c) || continue
+            _is_inside_leaf(c, class, geometry) || continue
             truncated = true
             break
         end

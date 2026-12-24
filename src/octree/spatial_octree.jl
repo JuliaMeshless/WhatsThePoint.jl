@@ -336,58 +336,37 @@ Neighbour Finding
 end
 
 """
-    find_neighbor(tree, box_idx, direction) -> Vector{Int}
+    find_neighbor(tree, box_idx, direction) -> Int
 
-Neighbour(s) across the face `direction` (`1:2N`). Handles the 2:1 level
-difference: returns `[same-level]`, or the finer boxes covering the face, or
-`Int[]` at a boundary.
+Box across the face `direction` (`1:2N`): the one of the same level (which may be subdivided
+further), the coarser leaf covering that place, or 0 outside the root.
 """
 function find_neighbor(t::SpatialTree{N}, box::Int, direction::Int) where {N}
-    cell = t.cell[box]
     lvl = t.level[box]
-    ncell = cell + _neighbor_offset(direction, Val(N))
-    @inbounds for d in 1:N
-        (ncell[d] < 0 || ncell[d] >= lvl) && return Int[]   # outside root
-    end
-    return find_boxes_at_coords(t, ncell, lvl)
+    ncell = t.cell[box] + _neighbor_offset(direction, Val(N))
+    (any(<(0), ncell) || any(>=(lvl), ncell)) && return 0
+    return find_box(t, ncell, lvl)
 end
 
 """
-    find_boxes_at_coords(tree, target_cell::SVector{N,Int}, target_level) -> Vector{Int}
+    find_box(tree, cell::SVector{N,Int}, level) -> Int
 
-Box(es) covering `(target_cell, target_level)`: exact match, the coarser box
-covering it, or `Int[]` if absent.
+Box at `(cell, level)`, the coarser leaf covering it, or 0 outside the root.
 """
-function find_boxes_at_coords(t::SpatialTree{N}, target_cell::SVector{N, Int}, target_level::Int) where {N}
+function find_box(t::SpatialTree{N}, target_cell::SVector{N, Int}, target_level::Int) where {N}
+    (any(<(0), target_cell) || any(>=(target_level), target_cell)) && return 0
     current = 1
-    while true
-        cell = t.cell[current]
-        lvl = t.level[current]
-
-        if lvl == target_level
-            return cell == target_cell ? [current] : Int[]
-        elseif lvl < target_level
-            is_leaf(t, current) && return [current]      # coarser leaf covers target
-            scale = target_level ÷ lvl
-            scaled = target_cell .÷ scale
-            scaled == cell || return Int[]               # target not in this subtree
-            offset = 0
-            @inbounds for d in 1:N
-                b = (target_cell[d] - cell[d] * scale) ÷ (scale >> 1)
-                b > 1 && (b = 1)
-                offset += b << (d - 1)
-            end
-            current = t.first_child[current] + offset
-        else
-            return [current]                             # current finer than target
+    while t.level[current] < target_level && !is_leaf(t, current)
+        # Position of the target among the children, one level down.
+        scale = target_level ÷ (2 * t.level[current])
+        offset = 0
+        for d in 1:N
+            offset += ((target_cell[d] ÷ scale) & 1) << (d - 1)
         end
+        current = t.first_child[current] + offset
     end
-    return
+    return current
 end
-
-"3D convenience overload preserving the historical `(i,j,k,N)` signature."
-find_boxes_at_coords(t::SpatialTree{3}, i::Int, j::Int, k::Int, N::Int) =
-    find_boxes_at_coords(t, SVector{3, Int}(i, j, k), N)
 
 #=============================================================================
 Iteration Utilities
@@ -452,12 +431,10 @@ neighbour (i.e. a neighbour that already has grandchildren).
 function needs_balancing(t::SpatialTree{N}, box::Int) where {N}
     is_leaf(t, box) || return false
     for direction in 1:(2N)
-        for nb in find_neighbor(t, box, direction)
-            if has_children(t, nb)
-                for ch in children(t, nb)
-                    has_children(t, ch) && return true
-                end
-            end
+        nb = find_neighbor(t, box, direction)
+        nb == 0 && continue
+        for ch in children(t, nb)
+            has_children(t, ch) && return true
         end
     end
     return false
@@ -522,28 +499,28 @@ const _CLASSIFY_TOLERANCE = 1.0e-6
 end
 
 """
-    classify_leaves!(tree, geometry_query; tolerance) -> Vector{Int8}
+    classify_leaves!(tree, geometry_query, may_hold_surface; tolerance) -> Vector{Int8}
 
-Conservative `(2^N + 1)`-point classification (center + corners) per leaf, using
-`geometry_query(point::SVector{N,T}, tol::T) -> Int8`.
+Classify every leaf as interior, exterior or boundary.
+
+A leaf for which `may_hold_surface(leaf)` is `true` is a boundary leaf. Downstream sampling
+trusts the other two labels without testing single points, so the predicate must never miss a
+leaf the surface passes through. Any other leaf lies on one side of the surface as a whole, and
+`geometry_query(center::SVector{N,T}, tol::T) -> Int8` decides which.
 """
 function classify_leaves!(
         t::SpatialTree{N, E, T},
-        geometry_query::Function;
+        geometry_query::Q,
+        may_hold_surface::H;
         tolerance::Real = _CLASSIFY_TOLERANCE,
-    ) where {N, E, T <: Real}
-    n_boxes = t.num_boxes[]
-    classification = fill(LEAF_UNKNOWN, n_boxes)
+    ) where {N, E, T <: Real, Q, H}
     leaves = all_leaves(t)
-
-    classes = tmap(leaves) do leaf_idx
-        _classify_leaf_conservative(
-            t, leaf_idx, geometry_query, T(tolerance)
-        )
+    classes = tmap(leaves) do leaf
+        may_hold_surface(leaf) ? LEAF_BOUNDARY :
+            geometry_query(box_center(t, leaf), box_size(t, leaf) * T(tolerance))
     end
-    for (i, leaf_idx) in enumerate(leaves)
-        classification[leaf_idx] = classes[i]
-    end
+    classification = fill(LEAF_UNKNOWN, t.num_boxes[])
+    classification[leaves] = classes
     return classification
 end
 
@@ -557,44 +534,4 @@ The `2^N` corners of a box, in bit order (bit `d-1` selects `hi[d]`).
         mm = m - 1
         SVector{N, T}(ntuple(d -> ((mm >> (d - 1)) & 1) == 1 ? hi[d] : lo[d], N))
     end
-end
-
-"""
-    _force_occupied_boundary!(classification, tree)
-
-Demote every leaf that holds boundary elements to `LEAF_BOUNDARY`, whatever the
-point-sample classification said — downstream sampling trusts `LEAF_INTERIOR`
-leaves to need no exact inside test, so a leaf overlapping geometry must never
-keep that label. Shared by the triangle and segment indexes.
-"""
-function _force_occupied_boundary!(classification, t::SpatialTree)
-    for leaf_idx in all_leaves(t)
-        if !isempty(t.element_lists[leaf_idx])
-            classification[leaf_idx] = LEAF_BOUNDARY
-        end
-    end
-    return classification
-end
-
-"""
-    _classify_leaf_conservative(tree, leaf_idx, geometry_query, tolerance) -> Int8
-"""
-function _classify_leaf_conservative(
-        t::SpatialTree{N, E, T},
-        leaf_idx::Int,
-        geometry_query::Function,
-        tolerance::T,
-    ) where {N, E, T <: Real}
-    bbox_min, bbox_max = box_bounds(t, leaf_idx)
-    tol = box_size(t, leaf_idx) * tolerance
-
-    center = box_center(t, leaf_idx)
-    corners = _box_corners(bbox_min, bbox_max)
-
-    classes = map(p -> geometry_query(p, tol), (center, corners...))
-
-    any(==(LEAF_BOUNDARY), classes) && return LEAF_BOUNDARY
-    all(==(LEAF_INTERIOR), classes) && return LEAF_INTERIOR
-    all(==(LEAF_EXTERIOR), classes) && return LEAF_EXTERIOR
-    return LEAF_BOUNDARY
 end

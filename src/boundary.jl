@@ -184,11 +184,13 @@ end
 
 Return vector of all points from all surfaces in the boundary.
 """
-points(boundary::PointBoundary) = mapreduce(points, vcat, surfaces(boundary))
+function points(boundary::PointBoundary{M, C}) where {M, C}
+    return convert(Vector{Point{M, C}}, mapreduce(points, vcat, surfaces(boundary)))
+end
 
 Meshes.nelements(boundary::PointBoundary) = length(boundary)
 
-Base.length(boundary::PointBoundary) = sum(length, surfaces(boundary); init = 0)
+Base.length(boundary::PointBoundary) = sum(s -> length(s)::Int, surfaces(boundary); init = 0)
 
 """
     names(boundary::PointBoundary) -> Vector{Symbol}
@@ -199,9 +201,9 @@ Base.names(boundary::PointBoundary) = collect(keys(namedsurfaces(boundary)))
 Base.size(boundary::PointBoundary) = (length(boundary),)
 Meshes.element(boundary::PointBoundary, i::Int) = boundary[i]
 Base.getindex(boundary::PointBoundary, name::Symbol) = namedsurfaces(boundary)[name]
-function Base.getindex(boundary::PointBoundary, index::Int)
+function Base.getindex(boundary::PointBoundary{M, C}, index::Int) where {M, C}
     name, local_idx = global_to_local(boundary, index)
-    return points(boundary[name])[local_idx]
+    return points(boundary[name])[local_idx]::Point{M, C}
 end
 function Base.setindex!(boundary::PointBoundary, surf::PointSurface, name::Symbol)
     _check_surface_name(name)
@@ -210,9 +212,10 @@ function Base.setindex!(boundary::PointBoundary, surf::PointSurface, name::Symbo
     return nothing
 end
 
-function Base.iterate(boundary::PointBoundary, state = 1)
-    return state > length(boundary) ? nothing : (boundary[state], state + 1)
-end
+Base.eltype(::Type{<:PointBoundary{M, C}}) where {M, C} = Point{M, C}
+# Collects the points once; looking each one up walks the surfaces every time.
+Base.iterate(boundary::PointBoundary, state = (points(boundary), 1)) = _iterate_points(state...)
+_iterate_points(pts, i) = i > length(pts) ? nothing : (pts[i], (pts, i + 1))
 
 Base.delete!(boundary::PointBoundary, name::Symbol) = delete!(namedsurfaces(boundary), name)
 

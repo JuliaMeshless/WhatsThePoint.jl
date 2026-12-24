@@ -30,7 +30,8 @@ function fill_volume(
 
     heights = rand(rng, CoordRefSystems.mactype(C), length(x)) * r / 100 .+ ymin
     pdp = Point.(x, heights)
-    _, current_id = findmin(heights)
+    lowest = _BlockMinima(heights)
+    current_id = argmin(lowest)
     p = pdp[current_id]
     new_points = Point{𝔼{2}, C}[]
 
@@ -49,9 +50,8 @@ function fill_volume(
         new_heights = sqrt.(r^2 .- (getindex.(dist, 1)) .^ 2) .- getindex.(dist, 2)
         heights[inside_ids] .= max.(heights[current_id] .+ new_heights, heights[inside_ids])
 
-        # naive search
-        # TODO implement moving window search
-        _, current_id = findmin(heights)
+        _update!(lowest, inside_ids)
+        current_id = argmin(lowest)
 
         p = pdp[current_id]
         push!(new_points, Point(coords(p).x, heights[current_id]))
