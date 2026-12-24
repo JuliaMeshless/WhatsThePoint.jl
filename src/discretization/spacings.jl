@@ -81,7 +81,9 @@ _numeric_spacing(s, len_unit::Unitful.Units) = _NumericSpacing(_as_spacing(s), l
 _numeric_spacing(s::_NumericSpacing, ::Unitful.Units) = s
 
 @inline function _spacing_value(::Type{T}, s::_NumericSpacing, p::SVector{N, T}) where {N, T}
-    return T(ustrip(s.len_unit, s.spacing(Point((p .* s.len_unit)...))))
+    h = s.spacing(Point((p .* s.len_unit)...))
+    h > zero(h) || throw(ArgumentError("spacing must be positive everywhere, got $h at $(p .* s.len_unit)"))
+    return T(ustrip(s.len_unit, h))
 end
 
 # A spacing that arrives without a geometry is evaluated in metres.

@@ -40,10 +40,9 @@ end
     @test can_subdivide(c_large, octree, 1) == false
 end
 
-@testitem "SpacingCriterion h_local near-zero early exit" setup = [CommonImports] begin
+@testitem "a spacing that is not positive throws" setup = [CommonImports] begin
     using WhatsThePoint: SpacingCriterion, SpatialOctree, should_subdivide, AbstractSpacing
 
-    # Spacing that returns near-zero to trigger h_local <= eps(T) path
     struct TinySpacing <: AbstractSpacing end
     (::TinySpacing)(_) = 0.0m
 
@@ -51,7 +50,7 @@ end
     octree = SpatialOctree{Int, Float64}(origin, 10.0)
 
     c = SpacingCriterion(TinySpacing(), 10.0; alpha = 2.0, min_ratio = 1.0e-6)
-    @test should_subdivide(c, octree, 1) == false
+    @test_throws ArgumentError should_subdivide(c, octree, 1)
 end
 
 @testitem "_box_may_contain_interior" setup = [CommonImports, OctreeTestData] begin

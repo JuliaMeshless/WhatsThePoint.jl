@@ -3,8 +3,7 @@
 #
 # Exercises the full direct pipeline at production scale with a STEEP boundary
 # layer and gradient-limited spacing (`max_growth`) — the CFD-relevant case.
-# Volume placement defaults to `:bridson` (global graded Poisson-disk) and
-# `max_points` is auto-estimated from the spacing integral.
+# The volume is filled by a global graded Poisson-disk front.
 #
 # ----------------------------------------------------------------------------
 # RUN (from the repo root):
@@ -65,8 +64,8 @@ println("Poisson-disk boundary sampling...")
 @time boundary = PointBoundary(mesh, spacing)
 println("Boundary: $(length(boundary)) points\n")
 
-# placement defaults to :bridson; max_growth grades the steep layer smoothly.
-alg = Orthtree(mesh; spacing, alpha = 1.0, max_growth = MAX_GROWTH)
+# max_growth grades the steep layer smoothly.
+alg = Orthtree(mesh; alpha = 1.0, max_growth = MAX_GROWTH)
 
 println("Discretizing volume (max_points auto-estimated from the spacing integral)...")
 @time cloud = discretize(boundary, spacing; alg)

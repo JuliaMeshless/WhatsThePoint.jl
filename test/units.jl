@@ -62,7 +62,7 @@ end
     bnd = PointBoundary(mesh, 0.08m)
     spacing = BoundaryLayerSpacing(bnd; at_wall = 0.08m, bulk = 0.2m, layer_thickness = 0.4m)
     Random.seed!(1)
-    cloud = discretize(bnd, spacing; alg = Orthtree(mesh; spacing, alpha = 1))
+    cloud = discretize(bnd, spacing; alg = Orthtree(mesh; alpha = 1))
 
     function closest_volume_pair(c)
         pts = points(volume(c))

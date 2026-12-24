@@ -3,8 +3,10 @@
 
 Slak-Kosec algorithm for volume point generation with optional octree acceleration.
 
-The algorithm generates candidate points on spheres around existing points and accepts
-them if they are inside the domain and sufficiently far from existing points.
+Starting from the boundary points, every point in turn proposes `n` candidates on the sphere of
+radius `h` around it, `h` being the local spacing. A candidate is accepted if it is inside the
+domain and no point placed so far — boundary points included — is closer than `h`. The fill ends
+when no point has room left around it.
 
 # Fields
 - `n::Int` - Number of candidate points per sphere (default: 10)
@@ -19,8 +21,9 @@ SlakKosec(20, octree)                # Custom n with octree acceleration
 ```
 
 # Performance
-- **Without octree**: Uses Green's function for isinside (~50ms per query)
-- **With octree**: Uses spatial indexing (~0.05ms per query, 1000× faster!)
+- **Without octree**: sums over all boundary points per `isinside` query, and is unreliable
+  closer to the wall than the boundary spacing
+- **With octree**: exact and orders of magnitude faster
 
 # Usage Examples
 
@@ -34,7 +37,7 @@ cloud = PointCloud(boundary)
 
 # Discretize without octree (slow for large domains)
 spacing = ConstantSpacing(1.0u"m")
-result = discretize(cloud, spacing; alg=SlakKosec(), max_points=10_000)
+result = discretize(cloud, spacing; alg=SlakKosec())
 ```
 
 ## Octree-Accelerated Usage (Recommended for large domains)
@@ -47,10 +50,10 @@ boundary = PointBoundary(mesh)
 cloud = PointCloud(boundary)
 octree = TriangleOctree(mesh; min_ratio=1e-6, classify_leaves=true)
 
-# Use octree-accelerated discretization (100-1000× faster!)
+# Use octree-accelerated discretization 
 spacing = ConstantSpacing(1.0u"m")
 alg = SlakKosec(octree)  # Pass octree to algorithm
-result = discretize(cloud, spacing; alg=alg, max_points=100_000)
+result = discretize(cloud, spacing; alg=alg)
 ```
 
 # References
@@ -60,11 +63,11 @@ struct SlakKosec{O <: Union{Nothing, TriangleOctree}} <: AbstractNodeGenerationA
     n::Int
     octree::O
 end
-SlakKosec(n::Int = 10) = SlakKosec(n, nothing)
+function SlakKosec(n::Integer = 10)
+    n >= 1 || throw(ArgumentError("SlakKosec needs at least one candidate per point, got n = $n"))
+    return SlakKosec(Int(n), nothing)
+end
 SlakKosec(octree::TriangleOctree) = SlakKosec(10, octree)
-
-_check_inside(c::Point{𝔼{3}}, ::PointCloud, octree::TriangleOctree) = isinside(c, octree)
-_check_inside(c::Point{𝔼{3}}, cloud::PointCloud{𝔼{3}}, ::Nothing) = isinside(c, cloud)
 
 function _discretize_volume(
         cloud::PointCloud{𝔼{3}, C},
@@ -72,49 +75,38 @@ function _discretize_volume(
         alg::SlakKosec;
         max_points::Union{Int, Nothing} = nothing,
     ) where {C}
-    max_points = @something(max_points, 10_000_000)
-    seeds = copy(points(boundary(cloud)))
-    search_method = KNearestSearch(seeds, 1)
-    new_points = Point{𝔼{3}, C}[]
+    T = CoordRefSystems.mactype(C)
+    lu = Unitful.unit(lentype(C))
+    h = _numeric_spacing(spacing, lu)
+    is_inside = isnothing(alg.octree) ? _inside_test(boundary(cloud)) : p -> isinside(p, alg.octree)
 
+    pts = map(p -> _extract_vertex(T, p, lu), points(boundary(cloud)))
+    n_boundary = length(pts)
+    grid = _BridsonGrid(
+        reduce((a, b) -> min.(a, b), pts), reduce((a, b) -> max.(a, b), pts),
+        minimum(p -> _spacing_value(T, h, p), pts),
+    )
+    foreach(p -> _grid_insert!(grid, p), pts)
+
+    cap = @something(max_points, typemax(Int))
+    # A candidate sits exactly `r` from its parent, which must not reject it through roundoff.
+    slack = 1 - 64 * eps(T)
     i = 0
-    while !isempty(seeds) && i < max_points
-        p = popfirst!(seeds)
-        r = spacing(p)
-        candidates = _get_candidates(p, r; n = alg.n)
-        for c in candidates
-            inside = _check_inside(c, cloud, alg.octree)
-
-            if inside
-                _, dist = searchdists(c, search_method)
-                if first(dist) > r
-                    if i >= max_points
-                        @warn "discretization stopping early, reached max points ($max_points)"
-                        return PointVolume(new_points)
-                    end
-                    push!(seeds, c)
-                    push!(new_points, c)
-                    search_method = KNearestSearch(seeds, 1)
-                    i += 1
-                end
+    while i < length(pts)
+        i += 1
+        r = _spacing_value(T, h, pts[i])
+        for _ in 1:alg.n
+            d = randn(SVector{3, T})
+            c = pts[i] + r * d / norm(d)
+            _is_clear(grid, pts, c, slack * r) || continue
+            is_inside(Point((c .* lu)...)) || continue
+            if length(pts) - n_boundary == cap
+                @warn "SlakKosec stopped at max_points before the domain was full" max_points
+                return PointVolume(_points_with_unit(pts[(n_boundary + 1):end], lu))
             end
+            push!(pts, c)
+            _grid_insert!(grid, c)
         end
     end
-
-    return PointVolume(new_points)
-end
-
-
-function _get_candidates(p::Point{𝔼{3}, C}, r; n = 10) where {C}
-    T = CoordRefSystems.mactype(C)
-
-    u = rand(T, n)
-    v = rand(T, n)
-
-    one_T = one(T)
-    ϕ = @. acos(2u - one_T) - oftype(one_T, π / 2)
-    λ = 2π * v
-    coords = to(p)
-    unit_points = @. Point(r * cos(λ) * cos(ϕ), r * sin(λ) * cos(ϕ), r * sin(ϕ))
-    return Ref(coords) .+ unit_points
+    return PointVolume(_points_with_unit(pts[(n_boundary + 1):end], lu))
 end

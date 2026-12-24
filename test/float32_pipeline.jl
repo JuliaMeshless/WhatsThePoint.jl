@@ -11,12 +11,10 @@
     @test tri.tree isa WhatsThePoint.SpatialOctree{Int, Float32}
     @test eltype(tri.index.bbox_min) === Float32
 
-    alg = Orthtree(mesh32; spacing = sp)
+    alg = Orthtree(mesh32)
     @test alg.alpha isa Float32
-    @test alg.boundary_oversampling isa Float32
     @test alg.bridson_factor isa Float32
     @test alg.max_growth isa Float32
-    @test alg.node_min_ratio isa Float32
 
     cloud = discretize(PointBoundary(mesh32), sp; alg, max_points = 200)
     @test CoordRefSystems.mactype(Meshes.crs(first(points(cloud)))) === Float32
@@ -38,7 +36,7 @@ end
     sp = ConstantSpacing(0.25f0u"m")
     tri = TriangleOctree(mesh32; classify_leaves = true)
     cloud = discretize(
-        PointBoundary(mesh32), sp; alg = Orthtree(mesh32; spacing = sp), max_points = 200
+        PointBoundary(mesh32), sp; alg = Orthtree(mesh32), max_points = 200
     )
 
     c_vol = repel(cloud, sp; β = 0.2f0, max_iters = 3)

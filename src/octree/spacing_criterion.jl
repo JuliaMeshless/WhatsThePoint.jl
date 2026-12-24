@@ -9,8 +9,9 @@
 
 Tree subdivision criterion based on local spacing requirements.
 
-Subdivides boxes where `h_box > alpha * h_spacing(center)`, ensuring the tree
-resolution is fine enough to properly represent the spacing function.
+Subdivides boxes where `h_box > alpha * h`, with `h` the finest spacing at the box
+center and corners. The center alone is not enough: a large box touching the wall
+of a boundary layer has its center in the bulk.
 
 # Fields
 - `spacing::S`: Spacing, evaluated through `_spacing_value`
@@ -19,7 +20,7 @@ resolution is fine enough to properly represent the spacing function.
 
 # Algorithm
 For each box:
-1. Query `h_local = spacing(box_center)`
+1. Query `h_local`, the minimum of the spacing at the center and corners
 2. If `h_box > alpha * h_local`, subdivide
 3. Stop if `h_box ≤ absolute_min`
 
@@ -40,11 +41,18 @@ function should_subdivide(c::SpacingCriterion{T}, tree, box_idx) where {T}
     h_box = box_size(tree, box_idx)
     h_box <= c.absolute_min && return false
 
-    center = box_center(tree, box_idx)
-    h_local = _spacing_value(T, c.spacing, center)
-    h_local <= eps(T) && return false
+    h_local = _finest_spacing(T, c.spacing, tree, box_idx)
 
     return h_box > c.alpha * h_local
+end
+
+"Smallest spacing at the center and corners of a box."
+function _finest_spacing(::Type{T}, spacing, tree, box_idx) where {T}
+    h = _spacing_value(T, spacing, box_center(tree, box_idx))
+    for corner in _box_corners(box_bounds(tree, box_idx)...)
+        h = min(h, _spacing_value(T, spacing, corner))
+    end
+    return h
 end
 
 can_subdivide(c::SpacingCriterion, tree, idx) = box_size(tree, idx) > c.absolute_min
@@ -106,8 +114,7 @@ function _box_may_contain_interior(
         node_tree::SpatialTree{N, <:Any, T}, box_idx, geometry
     ) where {N, T}
     bbox_min, bbox_max = box_bounds(node_tree, box_idx)
-    h = box_size(node_tree, box_idx)
-    tol = max(T(_CLASSIFY_TOLERANCE_ABS), h * T(_CLASSIFY_TOLERANCE_REL))
+    tol = box_size(node_tree, box_idx) * T(_CLASSIFY_TOLERANCE)
 
     for pt in _box_probe_points(bbox_min, bbox_max)
         classify_point(geometry, pt, tol) != LEAF_EXTERIOR && return true
@@ -198,15 +205,26 @@ end
     classify_node_octree(node_tree, geometry)
 
 Classify node tree leaves as interior, boundary, or exterior using the
-geometry index's `classify_point` seam method. Correctness of downstream
-sampling (skipping `isinside` on `LEAF_INTERIOR` points) relies on the
-geometry-bbox early return inside `classify_point`, which prevents sign-vote
-flips from promoting far-exterior leaves into `LEAF_INTERIOR`.
+geometry index's `classify_point` seam method.
+
+Downstream sampling accepts every point of a `LEAF_INTERIOR` leaf without testing it, and
+rejects every point of a `LEAF_EXTERIOR` one. The point samples alone cannot justify that: a
+hole or a thin arm can pass between them. Any leaf that overlaps a geometry leaf holding
+boundary elements is therefore a `LEAF_BOUNDARY` leaf.
 
 # Returns
 Vector of `Int8` classifications indexed by node-tree box index.
 """
 function classify_node_octree(node_tree, geometry)
     query(pt, tol) = classify_point(geometry, pt, tol)
-    return classify_leaves!(node_tree, query)
+    classification = classify_leaves!(node_tree, query)
+
+    tree = geometry_tree(geometry)
+    is_occupied(leaf) = !isempty(tree.element_lists[leaf])
+    leaves = all_leaves(node_tree)
+    near_surface = tmap(leaves) do leaf
+        any_leaf_overlapping(tree, box_bounds(node_tree, leaf)..., is_occupied)
+    end
+    classification[leaves[near_surface]] .= LEAF_BOUNDARY
+    return classification
 end

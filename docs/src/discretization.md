@@ -21,11 +21,11 @@ Not sure what spacing the geometry can host? Run [`suggest_spacing`](@ref) first
 | [`SlakKosec`](@ref) | 3D | Yes | Sphere-based candidate generation |
 | [`VanDerSandeFornberg`](@ref) | 3D | Yes (`ConstantSpacing` only) | Grid projection with sphere packing |
 | [`FornbergFlyer`](@ref) | 2D | Yes (`ConstantSpacing` only) | 1D projection with height-field fill |
-| [`Orthtree`](@ref) | 2D/3D | Yes (variable-friendly) | Tree-guided adaptive fill (octree in 3D, quadtree in 2D); default `:bridson` placement is a global graded Poisson-disk front |
+| [`Orthtree`](@ref) | 2D/3D | Yes (variable-friendly) | Tree-guided adaptive fill (octree in 3D, quadtree in 2D); a global graded Poisson-disk front |
 
 ### Choosing an Algorithm
 
-- **2D problems:** [`Orthtree`](@ref) is the default — omit `alg` and it is built from the boundary loops for you (`Orthtree(bnd; spacing)` if you want to configure it). [`FornbergFlyer`](@ref) remains available for the older height-field fill, but requires `ConstantSpacing` and gives no Poisson-disk guarantee.
+- **2D problems:** [`Orthtree`](@ref) is the default — omit `alg` and it is built from the boundary loops for you (`Orthtree(bnd)` if you want to configure it). [`FornbergFlyer`](@ref) remains available for the older height-field fill, but requires `ConstantSpacing` and gives no Poisson-disk guarantee.
 - **3D with variable spacing:** Use [`Orthtree`](@ref) with [`BoundaryLayerSpacing`](@ref) for strong near-wall refinement, or [`SlakKosec`](@ref) with `LogLike` for simpler variable spacing.
 - **3D with uniform spacing:** [`SlakKosec`](@ref) (default) or [`VanDerSandeFornberg`](@ref) both work. SlakKosec is more general; VanDerSandeFornberg can be faster for simple geometries.
 - **Large 3D meshes:** Use [`Orthtree`](@ref) or pass a `TriangleOctree` to `SlakKosec` for accelerated `isinside` queries. See the [Point-in-Volume & Orthtree](isinside_orthtree.md) page.
@@ -34,7 +34,7 @@ Not sure what spacing the geometry can host? Run [`suggest_spacing`](@ref) first
 
 Adaptive tree-based algorithm (octree in 3D, quadtree in 2D) that uses the provided spacing function to decide local point density. This makes it suitable for boundary-layer-style discretizations.
 
-The default placement mode is `:bridson` — a single global advancing-front Poisson-disk pass (Bridson 2007), graded to the spacing field and seeded from the boundary points, so every generated point keeps its distance from every other point *and* the wall by construction. The front stops on its own once the domain is saturated, so `max_points` can be left unset (it becomes a non-truncating cap estimated from the spacing integral). Per-leaf `:random`, `:jittered`, and `:lattice` placements remain available.
+Points come from a single global advancing-front Poisson-disk pass (Bridson 2007), graded to the spacing field and seeded from the boundary points, so every generated point keeps its distance from every other point *and* the wall by construction. The front stops on its own once the domain is saturated, so `max_points` can be left unset.
 
 ```julia
 mesh = import_mesh("model.stl", u"m")
@@ -47,7 +47,7 @@ spacing = BoundaryLayerSpacing(
 )
 
 boundary = PointBoundary(mesh, spacing)   # Poisson-disk surface sampling
-alg = Orthtree(mesh; spacing, max_growth=0.15)  # gradient-limited grading
+alg = Orthtree(mesh; max_growth=0.15)  # gradient-limited grading
 cloud = discretize(boundary, spacing; alg)
 ```
 
@@ -64,7 +64,7 @@ For a complete runnable script, see:
 
 ## SlakKosec
 
-Default algorithm for 3D discretization. Generates candidate points on spheres around existing points, accepting those that are inside the domain and sufficiently far from existing points.
+Default algorithm for 3D discretization. Generates candidate points on spheres around existing points, accepting those that are inside the domain and at least one spacing `h` away from every point placed so far. It stops when no point has room left around it. Compared with `Orthtree`, whose default lets points come as close as `0.75h`, it places about half as many points for the same spacing.
 
 ```julia
 # Basic usage

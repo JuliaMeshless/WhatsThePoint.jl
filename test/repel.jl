@@ -235,8 +235,8 @@ end
 
     boundary = PointBoundary(TestData.BOX_PATH, u"m")
     octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)
-    spacing = _relative_spacing(boundary; divisor = 4)
-    cloud = discretize(boundary, spacing; alg = SlakKosec(octree), max_points = 80)
+    spacing = _relative_spacing(boundary; divisor = 12)
+    cloud = discretize(boundary, spacing; alg = SlakKosec(octree))
 
     before = spacing_metrics(cloud, spacing; k = 10)
 
@@ -340,7 +340,7 @@ end
     # needs interior pressure against the wall, not an under-filled cloud
     # expanding inward. The sparse boundary sits at ~3.1 m, comparable to h.
     spacing = ConstantSpacing(3.0f0 * m)
-    cloud = discretize(sparse_bnd, spacing; alg = SlakKosec(octree), max_points = 600)
+    cloud = discretize(sparse_bnd, spacing; alg = Orthtree(octree))
 
     new_cloud = repel(cloud, spacing, octree; max_iters = 30, deposit_ratio = 0.5)
 
@@ -464,4 +464,22 @@ end
     @test length(WhatsThePoint.volume(c3)) > 0
     # rebuild_every must reject < 1
     @test_throws ArgumentError repel(cloud, spacing; rebuild_every = 0)
+end
+
+@testitem "repel keeps kicked points inside and drops ones that began outside" setup = [
+    CommonImports, OctreeTestData,
+] begin
+    mesh = OctreeTestData.unit_cube_mesh()
+    bnd = PointBoundary(mesh, 0.1m)
+    octree = TriangleOctree(mesh)
+    at_wall = PointCloud(bnd, PointVolume([Point(0.5, 0.5, 0.002), Point(0.5, 0.5001, 0.002)]))
+    for seed in 1:50
+        Random.seed!(seed)
+        relaxed = repel(at_wall, 0.1m, octree; max_iters = 3, kick_after = 1)
+        @test all(p -> isinside(p, octree), points(volume(relaxed)))
+    end
+
+    stray = PointCloud(bnd, PointVolume([Point(0.5, 0.5, 0.5), Point(0.5, 0.5, 1.2)]))
+    kept = @test_logs (:warn, r"outside") match_mode = :any repel(stray, 0.1m, octree; max_iters = 2)
+    @test length(volume(kept)) == 1
 end

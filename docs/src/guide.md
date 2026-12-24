@@ -108,8 +108,7 @@ cloud = discretize(boundary, spacing; alg=SlakKosec())
 # VanDerSandeFornberg — grid projection with sphere packing
 cloud = discretize(boundary, spacing; alg=VanDerSandeFornberg(), max_points=100_000)
 
-# Orthtree — spacing-driven adaptive fill; the default :bridson placement is a
-# global graded Poisson-disk front, and max_points is auto-estimated when unset
+# Orthtree — spacing-driven adaptive fill with a global graded Poisson-disk front
 mesh = import_mesh("model.stl", u"m")
 bl_spacing = BoundaryLayerSpacing(points(boundary); at_wall=0.6m, bulk=4.0m, layer_thickness=8.0m)
 cloud = discretize(boundary, bl_spacing; alg=Orthtree(mesh))
@@ -128,8 +127,8 @@ cloud = discretize(boundary, spacing; alg=SlakKosec(octree))
 # Orthtree is the 2D default — built from the boundary loops automatically
 cloud = discretize(boundary, spacing)
 
-# ...or configured explicitly (graded spacing, placement, max_growth, ...)
-cloud = discretize(boundary, spacing; alg=Orthtree(boundary; spacing, max_growth=0.15))
+# ...or configured explicitly (max_growth, bridson_factor, ...)
+cloud = discretize(boundary, spacing; alg=Orthtree(boundary; max_growth=0.15))
 
 # FornbergFlyer: the older height-field fill (requires ConstantSpacing)
 cloud = discretize(boundary, spacing; alg=FornbergFlyer())
@@ -158,7 +157,7 @@ For a complete runnable example, see
 
 ## Node Repulsion (Optional)
 
-The Orthtree algorithm's default Bridson placement delivers blue-noise quality by construction, so repulsion is optional polish there; for the other algorithms it refines approximate uniformity to minimize interpolation error in the meshless solver.
+The Orthtree algorithm's Bridson front delivers blue-noise quality by construction, so repulsion is optional polish there; for the other algorithms it refines approximate uniformity to minimize interpolation error in the meshless solver.
 
 ```julia
 # Volume-only — boundary points stay fixed, escaped volume points are removed
