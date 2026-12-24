@@ -175,18 +175,18 @@ cloud = repel(cloud, spacing, octree; β=0.2, max_iters=1000, convergence=conv)
 The returned cloud has `NoTopology` since points have moved.
 
 !!! tip "Tuning repulsion"
-    The default parameters (`β=0.2`, `k=21`, `max_iters=1000`) work well for most problems. By default the relaxation stops once the spacing quality stalls (`stall_after=50`); set a `cv_target` to stop at a chosen quality instead. See the [Node Repulsion](repel.md) page for detailed parameter guidance.
+    The default parameters (`β=0.2`, `k=20`, `max_iters=1000`) work well for most problems. By default the relaxation stops once the spacing quality stalls (`stall_after=50`); set a `cv_target` to stop at a chosen quality instead. See the [Node Repulsion](repel.md) page for detailed parameter guidance.
 
 ### Verifying Distribution Quality
 
-Use `metrics` and `spacing_fidelity_metrics` to inspect the point distribution before and after repulsion:
+Use `metrics` and `spacing_metrics` to inspect the point distribution before and after repulsion:
 
 ```julia
 metrics(cloud)                            # neighbor distances, separation, fill, mesh ratio
-spacing_fidelity_metrics(cloud, spacing)  # d_NN/h statistics: mean, CV, percentiles, coordination
+spacing_metrics(cloud, spacing)           # d_NN/h statistics: mean, CV, percentiles, coordination
 ```
 
-`metrics` reports neighbor-distance statistics plus the global separation (smallest nearest-neighbor distance), fill (largest), and their ratio; `spacing_fidelity_metrics` measures how closely the actual local spacing matches the prescribed `h(x)` — the numbers that matter for meshless stencil conditioning.
+`metrics` reports neighbor-distance statistics plus the global separation (smallest nearest-neighbor distance), fill (largest), and their ratio; `spacing_metrics` measures how closely the actual local spacing matches the prescribed `h(x)` — the numbers that matter for meshless stencil conditioning.
 
 ## Topology (Point Connectivity)
 
@@ -238,4 +238,4 @@ export_vtk("cloud", cloud)                                  # geometry
 export_vtk("sol", cloud; fields = ("T" => temp, "U" => u))  # with solution data
 ```
 
-`save("output", cloud; format = :vtk)` remains as a thin wrapper, and `format = :jld2` (the default) serializes the cloud itself.
+To store a cloud and read it back into Julia, use JLD2: `jldsave("cloud.jld2"; cloud)` and `load("cloud.jld2", "cloud")`. The file mirrors the types of this package and of Meshes.jl, so read it with the same versions that wrote it.

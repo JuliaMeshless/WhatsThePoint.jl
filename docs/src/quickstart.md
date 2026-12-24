@@ -50,6 +50,7 @@ export_vtk("cloud", cloud)
 
 ```julia
 using WhatsThePoint
+using WhatsThePoint: Point
 using Unitful: m
 
 # 1. Define a 2D boundary — a starfish domain r(θ) = 1 + 0.2 sin(5θ)

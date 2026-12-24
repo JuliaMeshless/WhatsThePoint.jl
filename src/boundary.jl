@@ -31,12 +31,19 @@ function _check_surface_name(name::Symbol)
 end
 
 """
+    PointBoundary(name => surface, ...)
+
+Boundary from named surfaces, e.g. `PointBoundary(:inlet => inlet, :wall => wall)`.
+"""
+PointBoundary(named::Pair{Symbol, <:PointSurface}...) = _boundary_from(named)
+
+"""
     PointBoundary(points; k = 5)
 
 Boundary with the single surface `:surface1`, whose normals and areas are estimated from the
 points (see [`PointSurface`](@ref)).
 """
-PointBoundary(points; k::Int = 5) = _single_surface_boundary(PointSurface(points; k))
+PointBoundary(points; k::Integer = 5) = _single_surface_boundary(PointSurface(points; k))
 
 function _single_surface_boundary(surf::PointSurface)
     return PointBoundary(LittleDict{Symbol, PointSurface{manifold(surf), crs(surf)}}(:surface1 => surf))
@@ -101,8 +108,8 @@ function _boundary_from(named)
 end
 
 to(boundary::PointBoundary) = to.(points(boundary))
-centroid(boundary::PointBoundary) = centroid(points(boundary))
-boundingbox(boundary::PointBoundary) = boundingbox(points(boundary))
+centroid(boundary::PointBoundary) = _centroid(points(boundary))
+boundingbox(boundary::PointBoundary) = _boundingbox(points(boundary))
 
 boundary(boundary::PointBoundary) = boundary
 
@@ -198,7 +205,7 @@ function Base.getindex(boundary::PointBoundary, index::Int)
 end
 function Base.setindex!(boundary::PointBoundary, surf::PointSurface, name::Symbol)
     _check_surface_name(name)
-    hassurface(boundary, name) && throw(ArgumentError("surface name already exists."))
+    hassurface(boundary, name) && throw(ArgumentError("there already is a surface $(repr(name)); delete! it first to replace it"))
     namedsurfaces(boundary)[name] = surf
     return nothing
 end
@@ -222,4 +229,4 @@ function Base.show(io::IO, ::MIME"text/plain", boundary::PointBoundary{Dim, T}) 
     end
 end
 
-Base.show(io::IO, ::PointBoundary) = println(io, "PointBoundary")
+Base.show(io::IO, bnd::PointBoundary) = print(io, "PointBoundary($(length(bnd)) points)")

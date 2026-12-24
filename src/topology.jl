@@ -60,10 +60,14 @@ neighbors(t::AbstractTopology) = t.neighbors
 
 Return neighbors of point `i`.
 """
-neighbors(t::AbstractTopology, i::Int) = t.neighbors[i]
+neighbors(t::AbstractTopology, i::Integer) = t.neighbors[i]
 
-neighbors(::NoTopology) = throw(ArgumentError("NoTopology has no neighbors"))
-neighbors(::NoTopology, ::Int) = throw(ArgumentError("NoTopology has no neighbors"))
+neighbors(::NoTopology) = _throw_no_topology()
+neighbors(::NoTopology, ::Integer) = _throw_no_topology()
+
+_throw_no_topology() = throw(
+    ArgumentError("no neighbors have been computed — build them with set_topology(x, KNNTopology, k)")
+)
 
 """
     isvalid(t::AbstractTopology)

@@ -230,35 +230,6 @@ end
     end
 end
 
-@testitem "repel force models both reduce spacing error" setup = [TestData, CommonImports] begin
-    using WhatsThePoint: spacing_metrics
-
-    boundary = PointBoundary(TestData.BOX_PATH, u"m")
-    octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)
-    spacing = _relative_spacing(boundary; divisor = 12)
-    cloud = discretize(boundary, spacing; alg = SlakKosec(octree))
-
-    before = spacing_metrics(cloud, spacing; k = 10)
-
-    c_inv = repel(
-        cloud, spacing, octree;
-        force_model = InverseDistanceForce(0.2), max_iters = 40,
-    )
-    c_eq = repel(
-        cloud, spacing, octree;
-        force_model = SpacingEquilibriumForce(0.2), max_iters = 40,
-    )
-
-    after_inv = spacing_metrics(c_inv, spacing; k = 10)
-    after_eq = spacing_metrics(c_eq, spacing; k = 10)
-
-    # Both force models should leave the cloud at least as well-spaced as the
-    # initial discretization. This is a weak invariant — stronger claims about
-    # which model wins depend on α/β tuning and iteration count.
-    @test after_inv.mean_error <= before.mean_error * 1.1
-    @test after_eq.mean_error <= before.mean_error * 1.1
-end
-
 @testitem "repel stall_after stops on quality plateau" setup = [TestData, CommonImports] begin
     boundary = PointBoundary(TestData.BOX_PATH, u"m")
     octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)

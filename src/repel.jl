@@ -24,7 +24,7 @@ the length unit.
   when `force_model` is passed explicitly.
 - `α = 0.05`, `α_min = α/100`: dimensionless step-size bounds — a point under unit
   force moves `α` of its local spacing per iteration.
-- `k = 21`: neighborhood size.
+- `k = 20`: number of neighbors that act on a point.
 - `max_iters = 1000`, `tol = 1e-6`: iteration and convergence limits.
 - `cv_target = 0.0`: quality-based stop — end the relaxation once the movable
   points' d_NN/s coefficient of variation drops to this value (read off the
@@ -54,6 +54,7 @@ the length unit.
   and convert on insertion.
 - `trace`: pass a `NamedTuple[]` to record the closest pair each iteration
   (global boundary-then-volume indices, measured on that iteration's snapshot).
+- `rng`: random number generator for kicks and for separating coincident points.
 """
 function repel(
         cloud::PointCloud{𝔼{N}, C},
@@ -62,7 +63,7 @@ function repel(
         force_model::RepelForceModel = ClippedSpacingForce(β),
         α::Real = 0.05,
         α_min::Real = α / 100,
-        k = 21,
+        k = 20,
         max_iters = 1000,
         tol = 1.0e-6,
         rebuild_every::Int = 1,
@@ -72,8 +73,9 @@ function repel(
         cv_target::Real = 0.0,
         convergence::Union{Nothing, AbstractVector{<:AbstractFloat}} = nothing,
         trace::Union{Nothing, AbstractVector{<:NamedTuple}} = nothing,
+        rng::AbstractRNG = default_rng(),
     ) where {N, C <: CRS}
-    rebuild_every >= 1 || throw(ArgumentError("rebuild_every must be ≥ 1"))
+    _check_repel_options(; α, α_min, k, rebuild_every, cull_ratio, kick_after, stall_after, cv_target)
     spacing = _as_spacing(spacing)
     bnd_p = points(boundary(cloud))
     n_bnd = length(bnd_p)
@@ -86,7 +88,7 @@ function repel(
         p, p_old, snap, spacing, force_model, (id, xi, x_proposed) -> x_proposed;
         n_fixed = n_bnd, n_protected = n_bnd,
         α_lo = α_min, α_max = α,
-        k, max_iters, tol, rebuild_every, kick_after, stall_after, cv_target, trace,
+        k, max_iters, tol, rebuild_every, kick_after, stall_after, cv_target, trace, rng,
     )
     isnothing(convergence) || append!(convergence, conv)
 
@@ -131,7 +133,7 @@ function repel(
         force_model::RepelForceModel = ClippedSpacingForce(β),
         α::Real = 0.05,
         α_min::Real = α / 100,
-        k = 21,
+        k = 20,
         max_iters = 1000,
         tol = 1.0e-6,
         rebuild_every::Int = 1,
@@ -142,8 +144,9 @@ function repel(
         deposit_ratio::Real = 0.0,
         convergence::Union{Nothing, AbstractVector{<:AbstractFloat}} = nothing,
         trace::Union{Nothing, AbstractVector{<:NamedTuple}} = nothing,
+        rng::AbstractRNG = default_rng(),
     ) where {C <: CRS, TO}
-    rebuild_every >= 1 || throw(ArgumentError("rebuild_every must be ≥ 1"))
+    _check_repel_options(; α, α_min, k, rebuild_every, cull_ratio, kick_after, stall_after, cv_target)
     spacing = _as_spacing(spacing)
     deposit_ratio >= 0 || throw(ArgumentError("deposit_ratio must be ≥ 0"))
     all_p = points(cloud)
@@ -166,7 +169,7 @@ function repel(
     )
     deposit! = deposit_ratio <= 0 ? nothing : (p_cur, tree, iter) -> begin
             n = _deposit_escaped!(
-                p_cur, tree, min(k, length(p_cur)), escaped, is_bnd, tri_indices, octree,
+                p_cur, tree, min(k + 1, length(p_cur)), escaped, is_bnd, tri_indices, octree,
                 spacing, deposit_ratio, offset_dist, len_unit,
             )
             n > 0 && @debug "Deposited $n escaped point(s) onto the boundary at iteration $iter"
@@ -178,7 +181,7 @@ function repel(
         n_fixed = 0, n_protected = n_boundary,
         α_lo = α_min, α_max = α,
         k, max_iters, tol, rebuild_every, kick_after, stall_after, cv_target,
-        trace, deposit!,
+        trace, deposit!, rng,
     )
     isnothing(convergence) || append!(convergence, conv)
 
@@ -191,6 +194,16 @@ function repel(
         keep .&= .!outside
     end
     return _reconstruct_cloud(cloud, p, tri_indices, is_bnd, n_boundary, octree, spacing, keep)
+end
+
+function _check_repel_options(; α, α_min, k, rebuild_every, counts_and_ratios...)
+    0 < α_min <= α || throw(ArgumentError("need 0 < α_min ≤ α, got α_min = $α_min and α = $α"))
+    k >= 1 || throw(ArgumentError("k must be at least 1, got $k"))
+    rebuild_every >= 1 || throw(ArgumentError("rebuild_every must be ≥ 1"))
+    for (name, value) in pairs(counts_and_ratios)
+        value >= 0 || throw(ArgumentError("$name must be ≥ 0 (0 turns it off), got $value"))
+    end
+    return nothing
 end
 
 # ======================================================================
@@ -215,10 +228,10 @@ history `max_i |F_i|` in the points' machine type `T`.
 function _relax!(
         p, p_old, snap, spacing, force_model, constrain;
         n_fixed, n_protected, α_lo, α_max, k, max_iters, tol, rebuild_every,
-        kick_after, trace, stall_after = 0, cv_target = 0.0, (deposit!) = nothing,
+        kick_after, trace, rng, stall_after = 0, cv_target = 0.0, (deposit!) = nothing,
     )
     n_move = length(p)
-    kk = min(k, length(snap))
+    kk = min(k + 1, length(snap))  # a point is among its own hits
     len_unit = Unitful.unit(lentype(first(snap)))
     spacings = ustrip.(len_unit, spacing.(snap))
     # Raw-coordinate kd-tree queried via in-place knn! into task-local buffers:
@@ -251,6 +264,9 @@ function _relax!(
     best_cv = typemax(U)
     last_cv_improvement = 0
 
+    # Coincident points are separated from inside the threaded sweep, where a shared
+    # generator would be a race; each draws from a stream of its own.
+
     conv = T[]
     i = 1
     while i <= max_iters
@@ -264,6 +280,7 @@ function _relax!(
             @views spacings[(n_fixed + 1):end] .= ustrip.(len_unit, spacing.(p))
             tree_ref[] = KDTree(coords)
         end
+        direction_seed = rand(rng, UInt64)
         # Jacobi-style sweep: every force is evaluated against the same frozen
         # snapshot.
         tmap!(p, 1:n_move) do id
@@ -294,7 +311,7 @@ function _relax!(
                 # The finer spacing is also the Poisson-disk criterion.
                 s_pair = min(ustrip(s), spacings[ids[j]]) * len_unit
                 repel_force += compute_force(force_model, r / s_pair) *
-                    _safe_direction(xi, xj, r)
+                    _safe_direction(xi, xj, r, (direction_seed, id, j))
             end
 
             F_norm = norm(repel_force)
@@ -315,7 +332,7 @@ function _relax!(
             if kick_after > 0
                 kick_state, kicked = _maybe_kick!(
                     p, pair, kick_state, kick_after, spacings, n_fixed,
-                    n_protected, len_unit,
+                    n_protected, len_unit, rng,
                 )
                 if kicked != 0
                     # A kick is a move like any other and must respect the wall.
@@ -365,16 +382,16 @@ end
 # ======================================================================
 
 """
-    _safe_direction(xi, xj, r) -> Vec
+    _safe_direction(xi, xj, r, key) -> Vec
 
-Unit direction from xj to xi; a random unit vector when `r == 0`, avoiding the
-0/0 NaN that traps coincident points.
+Unit direction from xj to xi; when `r == 0`, a random unit vector determined by `key`,
+avoiding the 0/0 NaN that traps coincident points.
 """
-function _safe_direction(xi, xj, r)
+function _safe_direction(xi, xj, r, key)
     if r > zero(r)
         return (xi - xj) / r
     end
-    d = randn(typeof(_raw_point(xi, unit(r))))
+    d = randn(Xoshiro(hash(key)), typeof(_raw_point(xi, unit(r))))
     return d / norm(d)
 end
 
@@ -418,7 +435,7 @@ function _closest_pair(nn_dist, nn_id, spacings, n_fixed)
 end
 
 """
-    _maybe_kick!(p, pair, state, kick_after, spacings, n_fixed, n_protected, len_unit)
+    _maybe_kick!(p, pair, state, kick_after, spacings, n_fixed, n_protected, len_unit, rng)
         -> (state, index of the kicked point in `p`, or 0)
 
 Kick one point of the closest pair by `0.1·s` in a random direction once the
@@ -430,7 +447,7 @@ the caller threads through.
 function _maybe_kick!(
         p::AbstractVector, pair::NamedTuple, state::NamedTuple, kick_after::Int,
         spacings::AbstractVector{<:AbstractFloat}, n_fixed::Int, n_protected::Int,
-        len_unit,
+        len_unit, rng::AbstractRNG,
     )
     frozen = (pair.idx_a, pair.idx_b) == state.pair &&
         abs(pair.r_over_s - state.rs) < 1.0e-8
@@ -442,7 +459,7 @@ function _maybe_kick!(
     a, b = pair.idx_a, pair.idx_b
     target = a > n_protected ? a : (b > n_protected ? b : (a > n_fixed ? a : b))
     s = spacings[target]
-    d = randn(typeof(_raw_point(p[target - n_fixed], len_unit)))
+    d = randn(rng, typeof(_raw_point(p[target - n_fixed], len_unit)))
     p[target - n_fixed] += Vec((s / 10) * (d / norm(d)) * len_unit)
     return (; pair = (a, b), rs = pair.r_over_s, count = 0), target - n_fixed
 end

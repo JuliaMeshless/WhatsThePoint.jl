@@ -26,7 +26,7 @@ For 2D domains, [`isinside`](@ref) uses the **winding number algorithm**. It cou
 The [`SegmentQuadtree`](@ref) is the 2D counterpart of the `TriangleOctree`: it indexes the boundary loops of a `PointBoundary` and pre-classifies regions as interior or exterior, so most queries are O(1) lookups. Multiple loops describe multiply-connected domains — outer boundary plus holes, resolved automatically by nesting parity.
 
 ```julia
-quadtree = SegmentQuadtree(bnd)   # each surface of the PointBoundary is one closed loop
+quadtree = WhatsThePoint.SegmentQuadtree(bnd)   # each surface of the PointBoundary is one closed loop
 isinside(point, quadtree)
 ```
 
@@ -124,10 +124,10 @@ cloud = discretize(boundary, spacing; alg=Orthtree(mesh), max_points=200_000)
 ## Query Functions
 
 ```julia
-num_leaves(octree)                 # Number of leaf nodes
-num_triangles(octree)              # Number of triangles in the mesh
-num_segments(quadtree)             # Number of boundary segments in a SegmentQuadtree
-has_consistent_normals(mesh)       # Check if mesh normals are consistently oriented
+WhatsThePoint.num_leaves(octree)                 # Number of leaf nodes
+WhatsThePoint.num_triangles(octree)              # Number of triangles in the mesh
+WhatsThePoint.num_segments(quadtree)             # Number of boundary segments in a SegmentQuadtree
+WhatsThePoint.has_consistent_normals(mesh)       # Check if mesh normals are consistently oriented
 ```
 
 !!! note "`has_consistent_normals`"

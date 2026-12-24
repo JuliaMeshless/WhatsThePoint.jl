@@ -92,7 +92,7 @@ end
 Base.length(cloud::PointCloud) = length(boundary(cloud)) + length(volume(cloud))
 Base.size(cloud::PointCloud) = (length(cloud),)
 Meshes.element(cloud::PointCloud, i::Int) = cloud[i]
-Meshes.centroid(cloud::PointCloud) = centroid(points(cloud))
+Meshes.centroid(cloud::PointCloud) = _centroid(points(cloud))
 
 # `==` is inherited from `Meshes.Domain` and compares the points alone.
 Base.hash(x::Union{PointCloud, PointBoundary, PointVolume}, h::UInt) = hash(collect(points(x)), h)
@@ -202,7 +202,7 @@ neighbors(cloud::PointCloud) = neighbors(topology(cloud))
 
 Return neighbors of point `i`. Throws error if no topology or invalid.
 """
-neighbors(cloud::PointCloud, i::Int) = neighbors(topology(cloud), i)
+neighbors(cloud::PointCloud, i::Integer) = neighbors(topology(cloud), i)
 
 # Topology operations (functional style - return new clouds)
 """
@@ -210,10 +210,10 @@ neighbors(cloud::PointCloud, i::Int) = neighbors(topology(cloud), i)
 
 Build and return new cloud with k-nearest neighbor topology.
 """
-function set_topology(cloud::PointCloud, ::Type{KNNTopology}, k::Int)
+function set_topology(cloud::PointCloud, ::Type{KNNTopology}, k::Integer)
     pts = points(cloud)
     adj = _build_knn_neighbors(pts, k)
-    topo = KNNTopology(adj, k)
+    topo = KNNTopology(adj, Int(k))
     return PointCloud(copy(boundary(cloud)), copy(volume(cloud)), topo)
 end
 
@@ -252,11 +252,7 @@ function Meshes.nelements(cloud::PointCloud)
     return Meshes.nelements(boundary(cloud)) + Meshes.nelements(volume(cloud))
 end
 function Meshes.boundingbox(cloud::PointCloud)
-    return boundingbox(points(cloud))
-end
-
-function generate_shadows(cloud::PointCloud, shadow::ShadowPoints)
-    return mapreduce(s -> generate_shadows(s, shadow), vcat, surfaces(cloud))
+    return _boundingbox(points(cloud))
 end
 
 # pretty printing
@@ -282,4 +278,5 @@ function Base.show(io::IO, ::MIME"text/plain", cloud::PointCloud)
     return println(io, "└─Topology: $topo_name")
 end
 
-Base.show(io::IO, ::PointCloud) = println(io, "PointCloud")
+Base.show(io::IO, cloud::PointCloud) =
+    print(io, "PointCloud($(length(boundary(cloud))) boundary + $(length(volume(cloud))) volume points)")

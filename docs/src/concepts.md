@@ -18,12 +18,12 @@ PointBoundary    — Named collection of surfaces forming a closed boundary
 PointCloud       — Boundary + volume points + optional topology
 ```
 
-All geometric types inherit from `Domain{M,C}` where `M<:Manifold` describes the geometric space (currently Euclidean: `𝔼{2}` or `𝔼{3}`) and `C<:CRS` is the coordinate reference system (Cartesian, Cylindrical, Polar, etc.). This parameterization comes from [Meshes.jl](https://github.com/JuliaGeometry/Meshes.jl) and enables type stability and proper dispatch.
+All geometric types inherit from `Domain{M,C}` where `M<:Manifold` describes the geometric space (currently Euclidean: `𝔼{2}` or `𝔼{3}`) and `C<:CRS` is the coordinate reference system (Cartesian, in some length unit). This parameterization comes from [Meshes.jl](https://github.com/JuliaGeometry/Meshes.jl) and enables type stability and proper dispatch.
 
 ```julia
-# A 3D point cloud in Cartesian coordinates on a Euclidean manifold;
-# the third parameter is the topology type (NoTopology until set_topology):
-PointCloud{𝔼{3}, Cartesian3D, NoTopology}
+# A 3D point cloud in Cartesian coordinates on a Euclidean manifold; the third
+# parameter is the topology type (NoTopology until set_topology):
+PointCloud{𝔼{3}, <:Cartesian, NoTopology}
 ```
 
 ## Surface Elements
@@ -98,7 +98,7 @@ Units enter the pipeline at import: mesh files carry no unit metadata, so every 
 
 WhatsThePoint uses [OhMyThreads.jl](https://github.com/JuliaFolds2/OhMyThreads.jl) for threaded execution. The following operations are parallelized:
 
-- Normal computation and orientation (`compute_normals`, `orient_normals!`)
+- Normal computation (`compute_normals`)
 - Point-in-volume testing (`isinside`)
 - Node repulsion (`repel`)
 - Orthtree (octree/quadtree) queries and construction
@@ -116,6 +116,6 @@ No code changes are needed — parallel execution is automatic when threads are 
 
 WhatsThePoint currently supports **Euclidean manifolds only** (`𝔼{2}` and `𝔼{3}`). Functions like `compute_normals`, `orient_normals!`, `discretize`, `repel`, and `isinside` have explicit Euclidean type constraints.
 
-Any coordinate system (Cartesian, Cylindrical, Polar, etc.) is supported *on* a Euclidean manifold — the constraint is about geometric structure (flat space), not coordinate representation.
+Points must also be given in Cartesian coordinates, 2D or 3D, in any length unit. Convert points in polar, cylindrical or other coordinates before building a boundary from them; `discretize` rejects anything else.
 
 The type system is designed so that non-Euclidean geometries (spherical, hyperbolic) can be added in the future through new method dispatches with appropriate geodesic operations.

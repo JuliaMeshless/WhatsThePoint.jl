@@ -45,26 +45,6 @@ function import_surface(filepath::AbstractString, unit::Unitful.Units)
 end
 
 """
-    save(filename::String, cloud::PointCloud; format=:jld2)
-
-Save a point cloud to a file.
-
-- `format=:jld2` (default): Serialize via FileIO.jl.
-- `format=:vtk`: Export to VTK format with boundary and volume points, normals, and a
-  point type indicator (`1` = boundary, `2` = volume).
-"""
-function FileIO.save(filename::String, cloud::PointCloud; format::Symbol = :jld2)
-    if format === :jld2
-        return FileIO.save(filename, LittleDict("cloud" => cloud))
-    elseif format === :vtk
-        export_vtk(filename, cloud)
-    else
-        throw(ArgumentError("unsupported format: $format. Use :jld2 or :vtk."))
-    end
-    return nothing
-end
-
-"""
     export_vtk(filename, cloud::PointCloud; fields=(), verbose=false)
 
 Write `cloud` to a ParaView-ready `.vtu` (one `VTK_VERTEX` cell per point). Open
@@ -88,7 +68,7 @@ export_vtk("cloud", cloud)                                 # geometry only
 export_vtk("sol", cloud; fields = ("T" => temp, "U" => velocity))
 ```
 """
-function export_vtk(filename::String, cloud::PointCloud; fields = (), verbose::Bool = false)
+function export_vtk(filename::AbstractString, cloud::PointCloud; fields = (), verbose::Bool = false)
     bnd_pts = to(boundary(cloud))
     vol_pts = length(volume(cloud)) > 0 ? to(volume(cloud)) : eltype(bnd_pts)[]
     all_pts = vcat(bnd_pts, vol_pts)
@@ -133,61 +113,29 @@ function export_vtk(filename::String, cloud::PointCloud; fields = (), verbose::B
     return nothing
 end
 
+"""
+    export_vtk(filename, x::Union{PointBoundary, PointSurface})
+
+Write the points with their `normals` and `areas`.
+"""
+function export_vtk(filename::AbstractString, x::Union{PointBoundary, PointSurface})
+    exportvtk(filename, to(x), [normal(x), ustrip.(area(x))], ["normals", "areas"])
+    return nothing
+end
+
 # Strip units for VTK: scalar fields element-wise, vector-valued fields per entry.
 _strip_field(v::AbstractVector{<:Number}) = ustrip.(v)
 _strip_field(v::AbstractVector) = [ustrip.(x) for x in v]
 
-"""
-    save(filename::String, boundary::PointBoundary; format=:jld2)
-
-Save a boundary to a file.
-
-- `format=:jld2` (default): Serialize via FileIO.jl.
-- `format=:vtk`: Export to VTK format with boundary points and normals.
-"""
-function FileIO.save(filename::String, bnd::PointBoundary; format::Symbol = :jld2)
-    if format === :jld2
-        return FileIO.save(filename, LittleDict("boundary" => bnd))
-    elseif format === :vtk
-        exportvtk(filename, to(bnd), [normal(bnd)], ["normals"])
-    else
-        throw(ArgumentError("unsupported format: $format. Use :jld2 or :vtk."))
-    end
-    return nothing
-end
-
-"""
-    save(filename::String, surf::PointSurface; format=:jld2)
-
-Save a surface to a file.
-
-- `format=:jld2` (default): Serialize via FileIO.jl.
-- `format=:vtk`: Export to VTK format with surface points, normals, and areas.
-"""
-function FileIO.save(filename::String, surf::PointSurface; format::Symbol = :jld2)
-    if format === :jld2
-        return FileIO.save(filename, LittleDict("surface" => surf))
-    elseif format === :vtk
-        a = area(surf)
-        data = isnothing(a) ? [normal(surf)] : [normal(surf), ustrip.(a)]
-        names = isnothing(a) ? ["normals"] : ["normals", "areas"]
-        exportvtk(filename, to(surf), data, names)
-    else
-        throw(ArgumentError("unsupported format: $format. Use :jld2 or :vtk."))
-    end
-    return nothing
-end
-
 function exportvtk(
-        filename::String,
+        filename::AbstractString,
         points::AbstractVector{V},
         data::AbstractVector,
-        names::Vector;
-        triangulate = false,
+        names::Vector,
     ) where {V <: AbstractVector}
     # Strip units from points for VTK compatibility
     p = reduce(hcat, map(pt -> ustrip.(pt), points))
-    cells = createvtkcells(p, triangulate)
+    cells = createvtkcells(p)
     vtkfile = createvtkfile(filename, p, cells)
     for (name, field) in zip(names, data)
         addfieldvtk!(vtkfile, name, field)
@@ -196,12 +144,11 @@ function exportvtk(
     return nothing
 end
 
-function createvtkcells(coords, triangulate = true, nonconvex = false)
-    # only save as points/vertexes
+function createvtkcells(coords)
     return [MeshCell(VTKCellTypes.VTK_VERTEX, (i,)) for i in 1:size(coords, 2)]
 end
 
-function createvtkfile(filename::String, coords, cells)
+function createvtkfile(filename::AbstractString, coords, cells)
     return vtk_grid(filename, coords, cells)
 end
 
@@ -256,7 +203,7 @@ geometry_info("intake.stl", "exhaust.stl")
 """
 function geometry_info(filepath::AbstractString, filepaths::AbstractString...; verbose::Bool = true)
     entries = map((filepath, filepaths...)) do f
-        box = boundingbox(Meshes.vertices(GeoIO.load(f).geometry))
+        box = _boundingbox(Meshes.vertices(GeoIO.load(f).geometry))
         bmin = Tuple(ustrip.(to(minimum(box))))
         bmax = Tuple(ustrip.(to(maximum(box))))
         (file = f, min = bmin, max = bmax, extent = bmax .- bmin)

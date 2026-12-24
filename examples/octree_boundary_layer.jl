@@ -67,14 +67,14 @@ println("Boundary: $(length(boundary)) points\n")
 # max_growth grades the steep layer smoothly.
 alg = Orthtree(mesh; alpha = 1.0, max_growth = MAX_GROWTH)
 
-println("Discretizing volume (max_points auto-estimated from the spacing integral)...")
+println("Discretizing volume...")
 @time cloud = discretize(boundary, spacing; alg)
 nvol = length(WhatsThePoint.volume(cloud))
 println("Total cloud: $(length(cloud)) points  ($(nvol) volume + $(length(boundary)) boundary)\n")
 
 # ---- quality ----
 println("--- quality ---")
-sf = spacing_fidelity_metrics(cloud, spacing; k = 30)
+sf = spacing_metrics(cloud, spacing; k = 30)
 cm = metrics(cloud; k = 20)
 h_min = ustrip(minimum(spacing.(WhatsThePoint.points(cloud))))
 @printf "spacing CV:                %.4f   (< 0.15 good)\n" sf.cv

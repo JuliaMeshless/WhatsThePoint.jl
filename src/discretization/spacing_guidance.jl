@@ -38,7 +38,7 @@ along `L_min` has width `L_min − 2r`, so it is empty once
 reported `volume` is an area and `N = 2` throughout.
 
 Returns a `NamedTuple` with `extent`, `min_extent`, `max_extent`, `diagonal`,
-`volume`, `n_triangles`, `bridson_factor`, `h_ceiling`, `h_baseline`, `h_fine`,
+`volume`, `n_elements` (triangles of a mesh, points of a boundary), `bridson_factor`, `h_ceiling`, `h_baseline`, `h_fine`,
 `n_baseline`, and `n_fine` (all spacings/lengths carry units).
 
 # Example
@@ -130,7 +130,7 @@ function _spacing_guidance(
         max_extent = Lmax * lu,
         diagonal = diag * lu,
         volume = V * lu^N,
-        n_triangles = n_facets,
+        n_elements = n_facets,
         bridson_factor = f,
         h_ceiling = h_ceiling * lu,
         h_baseline = h_baseline * lu,
@@ -151,7 +151,7 @@ function _print_guidance(g, name, exact_volume, count_label)
     println("geometry: $name")
     println("  extent        $(join((round(x; sigdigits = 3) for x in e), " × ")) $u   (min axis $(rnd(g.min_extent)))")
     println("  $vlabel ≈ $(rnd(g.volume))")
-    println("  $(rpad(count_label, 13)) $(g.n_triangles)")
+    println("  $(rpad(count_label, 13)) $(g.n_elements)")
     println("  ── spacing (bridson_factor $(g.bridson_factor)) ─────────────")
     println("  h_ceiling     $(rnd(g.h_ceiling))   (coarser ⇒ EMPTY interior — stay below)")
     println("  h_baseline    $(rnd(g.h_baseline))   (≈ $(g.n_baseline) vol pts) ← start here")

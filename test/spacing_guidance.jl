@@ -68,7 +68,7 @@ end
 
     g_path = suggest_spacing(TestData.BOX_PATH, u"m"; verbose = false)
     @test ustrip(g_path.h_ceiling) > 0
-    @test g_path.n_triangles > 0
+    @test g_path.n_elements > 0
 
     bnd = PointBoundary(GeoIO.load(TestData.BOX_PATH).geometry)
     g_bnd = suggest_spacing(bnd; verbose = false)

@@ -19,7 +19,7 @@ ShadowPoints(Δ::T, order) where {T <: Number} = ShadowPoints(_ -> Δ, order)
 """
     generate_shadows(points, normals, shadow::ShadowPoints)
     generate_shadows(surf::PointSurface, shadow::ShadowPoints)
-    generate_shadows(cloud::PointCloud, shadow::ShadowPoints)
+    generate_shadows(boundary::Union{PointBoundary, PointCloud}, shadow::ShadowPoints)
 
 Generate shadow points offset inward from the boundary along the normal direction by the
 distance specified in `shadow`. Returns a vector of `Point` objects.
@@ -36,9 +36,14 @@ function generate_shadows(points, normals, shadow::ShadowPoints)
     end
 end
 
+generate_shadows(surf::PointSurface, shadow::ShadowPoints) =
+    generate_shadows(points(surf), normal(surf), shadow)
+generate_shadows(x::Union{PointBoundary, PointCloud}, shadow::ShadowPoints) =
+    mapreduce(surf -> generate_shadows(surf, shadow), vcat, surfaces(x))
+
 function Base.show(io::IO, ::MIME"text/plain", s::ShadowPoints{O, T}) where {O, T}
     println(io, "ShadowPoints{$O}: $(s.Δ)")
     return nothing
 end
 
-Base.show(io::IO, ::ShadowPoints) = println(io, "ShadowPoints")
+Base.show(io::IO, ::ShadowPoints{O}) where {O} = print(io, "ShadowPoints{$O}")

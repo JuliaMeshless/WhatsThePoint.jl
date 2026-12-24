@@ -14,7 +14,7 @@
 
 """
     sample_surface(mesh::SimpleMesh, spacing; factor=0.75, max_points=10_000_000,
-                   stall_limit=2000) -> PointSurface
+                   stall_limit=2000, rng) -> PointSurface
 
 Sample the surface of `mesh` with a graded Poisson-disk distribution: blue-noise
 points with pairwise separation at least `min(rᵢ, rⱼ)` where
@@ -34,8 +34,9 @@ function sample_surface(
         mesh::SimpleMesh{𝔼{3}, C},
         spacing::SpacingLike;
         factor::Real = 0.75,
-        max_points::Int = 10_000_000,
+        max_points::Integer = 10_000_000,
         stall_limit::Int = 2000,
+        rng::AbstractRNG = default_rng(),
     ) where {C}
     T = CoordRefSystems.mactype(C)
     factor > 0 || throw(ArgumentError("factor must be positive"))
@@ -72,11 +73,11 @@ function sample_surface(
 
     misses = 0
     while length(pts) < max_points && misses < stall_limit
-        tri = clamp(searchsortedfirst(cum_areas, rand(T) * total_area), 1, n_tri)
+        tri = clamp(searchsortedfirst(cum_areas, rand(rng, T) * total_area), 1, n_tri)
         v1, v2, v3 = _get_triangle_vertices(index, tri)
         # Uniform point in the triangle (square-root trick).
-        su = sqrt(rand(T))
-        v = rand(T)
+        su = sqrt(rand(rng, T))
+        v = rand(rng, T)
         c = (1 - su) * v1 + su * (1 - v) * v2 + su * v * v3
         r_c = f * _spacing_value(T, h, c)
         if _bridson_separated(grid, pts, rs, c, r_c)
