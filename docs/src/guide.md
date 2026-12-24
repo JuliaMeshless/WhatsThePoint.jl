@@ -199,6 +199,7 @@ cloud = set_topology(cloud, KNNTopology, 21)
 
 # Or radius-based neighbors
 cloud = set_topology(cloud, RadiusTopology, 2mm)
+cloud = set_topology(cloud, RadiusTopology, p -> 3 * spacing(p))  # radius that follows the spacing
 
 # Access neighbor indices
 neighbors(cloud, 5)   # neighbors of point 5

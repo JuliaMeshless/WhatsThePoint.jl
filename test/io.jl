@@ -213,3 +213,29 @@ end
     @test ustrip(to(first(Meshes.vertices(r32)))[1]) isa Float32
     @test CoordRefSystems.mactype(Meshes.crs(first(points(PointBoundary(r32))))) === Float32
 end
+
+@testitem "normals come from the winding, not from the file" setup = [CommonImports, OctreeTestData] begin
+    # OBJ stores no face normals, and many STL exporters write `0 0 0`.
+    mesh = OctreeTestData.unit_cube_mesh()
+    xyz(p) = join(ustrip.(to(p)), " ")
+    mktempdir() do dir
+        obj, stl = joinpath(dir, "cube.obj"), joinpath(dir, "cube.stl")
+        open(obj, "w") do io
+            foreach(v -> println(io, "v ", xyz(v)), Meshes.vertices(mesh))
+            foreach(e -> println(io, "f ", join(Meshes.indices(e), " ")), Meshes.elements(Meshes.topology(mesh)))
+        end
+        open(stl, "w") do io
+            println(io, "solid cube")
+            for face in Meshes.elements(mesh)
+                println(io, "facet normal 0 0 0\nouter loop")
+                foreach(v -> println(io, "vertex ", xyz(v)), Meshes.vertices(face))
+                println(io, "endloop\nendfacet")
+            end
+            println(io, "endsolid cube")
+        end
+        for file in (obj, stl)
+            bnd = PointBoundary(file, m)
+            @test all(n ⋅ (ustrip.(to(p)) .- 0.5) > 0 for (n, p) in zip(normal(bnd), points(bnd)))
+        end
+    end
+end

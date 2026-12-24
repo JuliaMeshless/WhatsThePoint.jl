@@ -90,7 +90,7 @@ function repel(
     )
     isnothing(convergence) || append!(convergence, conv)
 
-    survivors = filter(x -> isinside(x, cloud), p)
+    survivors = p[isinside(p, cloud)]
     if cull_ratio > 0 && !isempty(survivors)
         survivors = survivors[_cull(survivors, spacing, cull_ratio)]
     end

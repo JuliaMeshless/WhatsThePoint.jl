@@ -65,7 +65,8 @@ function _discretize_volume(
         @warn "discretization stopping early, reached max points ($max_points)"
     end
 
-    new_points = filter(x -> isinside(x, cloud), new_points[1:dotnr])
+    resize!(new_points, dotnr)
+    new_points = new_points[isinside(new_points, cloud)]
     ProgressMeter.finish!(prog)
 
     return PointVolume(new_points)

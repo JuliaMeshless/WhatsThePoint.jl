@@ -14,6 +14,8 @@ Normals are computed via **PCA on local neighborhoods** (Hoppe et al. 1992). For
 normals = compute_normals(points; k=10)
 ```
 
+`PointBoundary(points)` and `PointSurface(points)` do this for you, orient the result, and estimate the area each point stands for from the local point density. Boundaries built from a mesh use the faces' own normals and areas instead.
+
 The keyword `k` (default 5) controls the neighborhood size — larger values produce smoother normals but may miss sharp features.
 
 ## Normal Orientation
@@ -27,17 +29,19 @@ After computation, normals point in arbitrary directions (PCA gives an axis, not
 
 ```julia
 orient_normals!(normals, points; k=10)
+orient_normals!(boundary; k=10)  # all surfaces together
 ```
+
+Orient a boundary as a whole rather than surface by surface. The starting rule only works at the highest point of the *closed* boundary: the bottom face of a box, taken alone, would be flipped inward. If the neighbor graph falls apart into separate pieces, each piece is oriented as an outer boundary.
 
 ![Normal orientation before and after MST+DFS](assets/normals-orientation.png)
 
 *Left: raw PCA normals — each sign is arbitrary, and the red arrows point the wrong way. Right: after `orient_normals!`, every normal points consistently outward.*
 
-To recompute normals in place on an existing surface (e.g. after its points change), then re-orient them:
+To recompute normals in place after the points have moved, keeping each one on the side it pointed to:
 
 ```julia
-update_normals!(surf; k=10)
-orient_normals!(surf; k=10)
+update_normals!(boundary; k=10)
 ```
 
 ## Surface Splitting

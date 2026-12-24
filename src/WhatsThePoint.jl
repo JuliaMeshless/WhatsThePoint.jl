@@ -6,7 +6,7 @@ using LinearAlgebra
 using StaticArrays
 using StructArrays
 using NearestNeighbors
-using NearestNeighbors: knn, knn!, nn
+using NearestNeighbors: knn, knn!, nn, inrange
 using ChunkSplitters
 using OhMyThreads: tmap, tmap!, tmapreduce, TaskLocalValue
 using OrderedCollections: LittleDict
@@ -16,7 +16,7 @@ using FileIO
 using ProgressMeter
 using GeoIO
 using WriteVTK
-using Graphs, SimpleWeightedGraphs
+using Graphs: Graphs, SimpleGraph, add_edge!, connected_components
 
 using Unitful
 
