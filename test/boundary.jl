@@ -85,9 +85,9 @@ end
     N = 10
     pts = rand(Point, N)
     b = PointBoundary(pts)
-    c = centroid(b)
+    c = WhatsThePoint.centroid(b)
     @test c isa Point
-    expected_centroid = centroid(pts)
+    expected_centroid = WhatsThePoint._centroid(pts)
     @test c == expected_centroid
 end
 
@@ -95,9 +95,9 @@ end
     N = 10
     pts = rand(Point, N)
     b = PointBoundary(pts)
-    bbox = boundingbox(b)
+    bbox = WhatsThePoint.boundingbox(b)
     @test bbox isa Box
-    expected_bbox = boundingbox(pts)
+    expected_bbox = WhatsThePoint._boundingbox(pts)
     @test bbox == expected_bbox
 end
 

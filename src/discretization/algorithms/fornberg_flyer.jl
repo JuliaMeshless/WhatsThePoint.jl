@@ -10,11 +10,12 @@ See: Fornberg, B. & Flyer, N. (2015). *Comput. Math. Appl.*, 69(7).
 """
 struct FornbergFlyer <: AbstractNodeGenerationAlgorithm end
 
-function _discretize_volume(
+function fill_volume(
         cloud::PointCloud{𝔼{2}, C},
         spacing::ConstantSpacing,
         ::FornbergFlyer;
-        max_points::Union{Int, Nothing} = nothing,
+        max_points::Union{Integer, Nothing} = nothing,
+        rng::AbstractRNG = default_rng(),
     ) where {C}
     max_points = @something(max_points, 10_000_000)
     ninit = calculate_ninit(cloud, spacing)
@@ -27,7 +28,7 @@ function _discretize_volume(
 
     x = xmin:dx:xmax
 
-    heights = rand(CoordRefSystems.mactype(C), length(x)) * r / 100 .+ ymin
+    heights = rand(rng, CoordRefSystems.mactype(C), length(x)) * r / 100 .+ ymin
     pdp = Point.(x, heights)
     _, current_id = findmin(heights)
     p = pdp[current_id]
@@ -40,10 +41,7 @@ function _discretize_volume(
     tree = BallTree(pdp_matrix)
     r_val = ustrip(r)
 
-    prog = ProgressUnknown(; desc = "generating nodes", spinner = true)
     while coords(last(new_points)).y < ymax && length(new_points) < max_points
-        ProgressMeter.next!(prog; spinner = spinner_icons)
-
         p_vec = SVector(ustrip.(to(p))...)
         inside_ids = NearestNeighbors.inrange(tree, p_vec, r_val)
 
@@ -64,7 +62,6 @@ function _discretize_volume(
     end
 
     new_points = new_points[isinside(new_points, cloud)]
-    ProgressMeter.finish!(prog)
 
     return PointVolume(new_points)
 end

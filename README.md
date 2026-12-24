@@ -32,17 +32,18 @@ Meshless methods — RBF-FD, generalized finite differences, SPH — need well-d
 ## Quick Example
 
 ```julia
-using WhatsThePoint, Unitful
+using WhatsThePoint
+using Unitful: mm, °
 
 # Import a surface mesh — the unit says what the file's raw numbers mean
-mesh = import_mesh("model.stl", u"mm")
+mesh = import_mesh("model.stl", mm)
 boundary = PointBoundary(mesh)
 
 # Split surfaces by normal angle
 split_surface!(boundary, 75°)
 
 # Generate volume points
-spacing = ConstantSpacing(1u"mm")
+spacing = ConstantSpacing(1mm)
 cloud = discretize(boundary, spacing; alg=Orthtree(mesh))
 
 # Optimize point distribution (optional)
@@ -72,7 +73,7 @@ visualize(cloud; markersize=0.15)
 **Optimize**
 
 - **Node repulsion** for optimizing point distributions (Miotti 2023), with boundary-aware projection and quality-based stopping
-- **Distribution quality metrics** — `metrics`, `spacing_metrics`, `spacing_fidelity_metrics` (separation, fill, mesh ratio, d_NN/h statistics)
+- **Distribution quality metrics** — `metrics`, `spacing_metrics` (separation, fill, mesh ratio, d_NN/h statistics)
 
 **Connect & Export**
 

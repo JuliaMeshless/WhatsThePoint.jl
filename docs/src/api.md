@@ -4,14 +4,19 @@ CurrentModule = WhatsThePoint
 
 # API Reference
 
+Names shown with the `WhatsThePoint.` prefix are supported but not exported, because Meshes.jl or Makie.jl export the same name. Bring in the ones you use:
+
+```julia
+using WhatsThePoint: boundary, volume, Point
+```
+
 ## Core Types
 
 The fundamental data structures for representing point clouds.
 
 ```@docs
-AbstractSurface
 PointSurface
-SurfaceElement
+WhatsThePoint.SurfaceElement
 PointBoundary
 PointVolume
 PointCloud
@@ -25,12 +30,13 @@ Common accessor functions for point cloud types.
 points
 normal
 area
-topology
-boundary
-volume
+WhatsThePoint.topology
+WhatsThePoint.boundary
+WhatsThePoint.volume
 surfaces
 namedsurfaces
 names(::PointBoundary)
+copy(::PointCloud)
 hassurface
 ```
 
@@ -64,6 +70,8 @@ Orthtree
 ConstantSpacing
 BoundaryLayerSpacing
 LogLike
+WhatsThePoint.minimum_spacing
+WhatsThePoint.fill_volume
 ```
 
 ## Boundary Operations
@@ -94,14 +102,7 @@ Point-in-volume testing, orthtree acceleration, and spatial utilities.
 ```@docs
 isinside
 TriangleOctree
-SegmentQuadtree
-num_leaves
-num_triangles
-num_segments
-has_consistent_normals
-emptyspace
-Meshes.boundingbox
-Meshes.centroid
+WhatsThePoint.SegmentQuadtree
 ```
 
 ## Node Repulsion
@@ -115,7 +116,7 @@ ClippedSpacingForce
 InverseDistanceForce
 SpacingEquilibriumForce
 StrongSpacingForce
-compute_force
+WhatsThePoint.compute_force
 ```
 
 ## Diagnostics
@@ -123,7 +124,6 @@ compute_force
 ```@docs
 metrics
 spacing_metrics
-spacing_fidelity_metrics
 ```
 
 ## Spacing Guidance
@@ -154,15 +154,17 @@ visualize
 
 ```@docs
 import_mesh
-import_surface
-save
+WhatsThePoint.import_surface
 export_vtk
 ```
 
-## Unexported API
+## Internals
+
+Everything below may change without notice.
 
 ```@autodocs
 Modules = [WhatsThePoint]
 Public = false
 Order = [:type, :function]
+Filter = f -> f !== names && f !== copy
 ```

@@ -76,6 +76,7 @@ here only to show where the geometry index comes from):
 
 ```julia
 using WhatsThePoint
+using WhatsThePoint: Point
 using Unitful: m
 
 # Starfish boundary: sample a parametric curve at ~equal arc length
@@ -129,7 +130,7 @@ The 3D script demonstrates:
 1. probing the geometry with `suggest_spacing`,
 2. Poisson-disk boundary sampling and a steep gradient-limited `BoundaryLayerSpacing`,
 3. running `Orthtree`,
-4. checking quality (`spacing_fidelity_metrics`, `metrics`) and rendering cross-section PNGs with CairoMakie,
+4. checking quality (`spacing_metrics`, `metrics`) and rendering cross-section PNGs with CairoMakie,
 5. writing a ParaView `.vtu` via `export_vtk`.
 
 The 2D script builds the starfish domain above and renders the three figures

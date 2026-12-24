@@ -52,8 +52,8 @@ end
 Meshes.nelements(vol::PointVolume) = length(vol.points)
 
 to(vol::PointVolume) = to.(vol.points)
-centroid(vol::PointVolume) = centroid(vol.points)
-boundingbox(vol::PointVolume) = boundingbox(vol.points)
+centroid(vol::PointVolume) = _centroid(vol.points)
+boundingbox(vol::PointVolume) = _boundingbox(vol.points)
 
 """
     points(vol::PointVolume)
@@ -89,17 +89,17 @@ neighbors(vol::PointVolume) = neighbors(topology(vol))
 
 Return neighbors of point `i` in volume-local indices. Throws error if no topology.
 """
-neighbors(vol::PointVolume, i::Int) = neighbors(topology(vol), i)
+neighbors(vol::PointVolume, i::Integer) = neighbors(topology(vol), i)
 
 """
     set_topology(vol::PointVolume, ::Type{KNNTopology}, k::Int)
 
 Build and return new volume with k-nearest neighbor topology.
 """
-function set_topology(vol::PointVolume, ::Type{KNNTopology}, k::Int)
+function set_topology(vol::PointVolume, ::Type{KNNTopology}, k::Integer)
     pts = points(vol)
     adj = _build_knn_neighbors(pts, k)
-    topo = KNNTopology(adj, k)
+    topo = KNNTopology(adj, Int(k))
     return PointVolume(copy(vol.points); topology = topo)
 end
 
@@ -136,4 +136,4 @@ function Base.show(io::IO, ::MIME"text/plain", vol::PointVolume{M, C}) where {M,
     return nothing
 end
 
-Base.show(io::IO, ::PointVolume) = println(io, "PointVolume")
+Base.show(io::IO, vol::PointVolume) = print(io, "PointVolume($(length(vol)) points)")

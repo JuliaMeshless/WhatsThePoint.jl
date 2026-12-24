@@ -1,11 +1,12 @@
 @testsnippet CommonImports begin
     using WhatsThePoint
-    using WhatsThePoint: volume, surfaces, topology
+    using WhatsThePoint: Point, volume, topology
+    using WhatsThePoint: SegmentQuadtree, SurfaceElement, compute_force, num_leaves, num_triangles
+    using WhatsThePoint: num_segments, has_consistent_normals
     import Meshes
     using Meshes: 🌐, Vec, SimpleMesh, connect, Box, PointSet, to
     using Random
-    using FileIO
-    using GeoIO
+    import GeoIO
     using Unitful
     using Unitful: m, °, @u_str
     using StaticArrays

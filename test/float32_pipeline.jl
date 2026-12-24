@@ -49,7 +49,7 @@ end
     @test CoordRefSystems.mactype(Meshes.crs(first(points(c_oct)))) === Float32
     @test length(conv) == 3
 
-    fm = spacing_fidelity_metrics(cloud, sp; k = 8)
+    fm = spacing_metrics(cloud, sp; k = 8)
     @test fm.mean_dnn_h isa Float32
     @test fm.cv isa Float32
     @test fm.p05 isa Float32 && fm.p50 isa Float32 && fm.p95 isa Float32

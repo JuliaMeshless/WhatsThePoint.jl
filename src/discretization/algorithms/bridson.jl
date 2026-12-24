@@ -178,7 +178,7 @@ end
 
 """
     _generate_bridson(node_tree, classification, geometry, spacing, seeds,
-                      max_points; factor=0.75, k_attempts=30)
+                      max_points; factor=0.75, k_attempts=30, rng)
         -> Vector{SVector{N,T}}
 
 Graded Bridson Poisson-disk sampling of the domain volume with disk radius
@@ -191,9 +191,10 @@ side of the front unfilled.
 """
 function _generate_bridson(
         node_tree, classification, geometry, spacing,
-        seeds::Vector{SVector{N, T}}, max_points::Union{Int, Nothing} = nothing;
+        seeds::Vector{SVector{N, T}}, max_points::Union{Integer, Nothing} = nothing;
         factor::Real = 0.75,
         k_attempts::Int = 30,
+        rng::AbstractRNG = default_rng(),
     ) where {N, T <: Real}
     f = T(factor)
     cap = @something(max_points, typemax(Int))
@@ -230,12 +231,12 @@ function _generate_bridson(
 
     n_generated = length(pts) - n_seeds
     while !isempty(active) && n_generated < cap
-        ai = rand(1:length(active))
+        ai = rand(rng, 1:length(active))
         a = active[ai]
         found = false
         for _ in 1:k_attempts
-            ρ = rs[a] * (1 + rand(T))
-            d = randn(SVector{N, T})
+            ρ = rs[a] * (1 + rand(rng, T))
+            d = randn(rng, SVector{N, T})
             c = pts[a] + ρ * (d / norm(d))
             _bridson_inside(c, node_tree, classification, geometry) || continue
             r_c = f * _spacing_value(T, spacing, c)
@@ -263,9 +264,9 @@ function _generate_bridson(
         # room remains and the warning is real.
         truncated = false
         for _ in 1:200
-            a = active[rand(1:length(active))]
-            ρ = rs[a] * (1 + rand(T))
-            d = randn(SVector{N, T})
+            a = active[rand(rng, 1:length(active))]
+            ρ = rs[a] * (1 + rand(rng, T))
+            d = randn(rng, SVector{N, T})
             c = pts[a] + ρ * (d / norm(d))
             _bridson_inside(c, node_tree, classification, geometry) || continue
             r_c = f * _spacing_value(T, spacing, c)

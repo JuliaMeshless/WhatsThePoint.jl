@@ -1,6 +1,6 @@
 @testitem "import_surface" setup = [TestData, CommonImports] begin
     filepath = TestData.BOX_PATH
-    points, normals, areas, mesh = import_surface(filepath, u"m")
+    points, normals, areas, mesh = WhatsThePoint.import_surface(filepath, u"m")
 
     @test points isa Vector{<:Point}
     @test length(points) > 0
@@ -21,7 +21,7 @@ end
 
     mktempdir() do tmpdir
         filename = joinpath(tmpdir, "test_export")
-        save(filename, cloud; format = :vtk)
+        export_vtk(filename, cloud)
 
         @test isfile(filename * ".vtu")
     end
@@ -83,7 +83,7 @@ end
 
     mktempdir() do tmpdir
         filename = joinpath(tmpdir, "test_boundary")
-        save(filename, boundary; format = :vtk)
+        export_vtk(filename, boundary)
 
         @test isfile(filename * ".vtu")
     end
@@ -95,51 +95,9 @@ end
 
     mktempdir() do tmpdir
         filename = joinpath(tmpdir, "test_surface")
-        save(filename, surf; format = :vtk)
+        export_vtk(filename, surf)
 
         @test isfile(filename * ".vtu")
-    end
-end
-
-@testitem "FileIO.save and load" setup = [TestData, CommonImports] begin
-    points = rand(Point, 10)
-    boundary = PointBoundary(points)
-    cloud = PointCloud(boundary)
-
-    mktempdir() do tmpdir
-        filename = joinpath(tmpdir, "test_cloud.jld2")
-        FileIO.save(filename, cloud)
-
-        @test isfile(filename)
-
-        loaded = FileIO.load(filename)
-        @test haskey(loaded, "cloud")
-        @test loaded["cloud"] isa PointCloud
-        @test length(loaded["cloud"]) == length(cloud)
-    end
-end
-
-@testitem "IO Round-trip" setup = [TestData, CommonImports] begin
-    mktempdir() do tmpdir
-        boundary = PointBoundary(TestData.BOX_PATH, u"m")
-
-        cloud = PointCloud(boundary)
-        original_length = length(cloud)
-
-        vtk_filename = joinpath(tmpdir, "roundtrip_test")
-        save(vtk_filename, cloud; format = :vtk)
-        @test isfile(vtk_filename * ".vtu")
-
-        jld2_filename = joinpath(tmpdir, "roundtrip_test.jld2")
-        save(jld2_filename, cloud)
-        @test isfile(jld2_filename)
-
-        loaded = FileIO.load(jld2_filename)
-        @test haskey(loaded, "cloud")
-        loaded_cloud = loaded["cloud"]
-        @test loaded_cloud isa PointCloud
-        @test length(loaded_cloud) == original_length
-        @test hassurface(loaded_cloud, :surface1)
     end
 end
 
@@ -148,7 +106,7 @@ end
     @test length(info) == 1
     @test info[1].file == TestData.BOX_PATH
     @test info[1].extent == info[1].max .- info[1].min
-    ref = boundingbox(Meshes.vertices(GeoIO.load(TestData.BOX_PATH).geometry))
+    ref = WhatsThePoint.boundingbox(Meshes.vertices(GeoIO.load(TestData.BOX_PATH).geometry))
     @test info[1].min == Tuple(ustrip.(to(minimum(ref))))
     @test info[1].max == Tuple(ustrip.(to(maximum(ref))))
 
@@ -186,7 +144,7 @@ end
 
     # raw numbers unchanged — reinterpretation, not conversion
     info = geometry_info(TestData.BOX_PATH; verbose = false)
-    box = boundingbox(Meshes.vertices(r))
+    box = WhatsThePoint.boundingbox(Meshes.vertices(r))
     @test Tuple(ustrip.(to(minimum(box)))) == info[1].min
     @test Tuple(ustrip.(to(maximum(box)))) == info[1].max
 
@@ -203,7 +161,7 @@ end
     r = WhatsThePoint._reinterpret_unit(cube, u"mm")
     @test Meshes.topology(r) === Meshes.topology(cube)
     @test ustrip.(to(last(Meshes.vertices(r)))) == ustrip.(to(last(Meshes.vertices(cube))))
-    @test to(maximum(boundingbox(Meshes.vertices(r))))[1] == 1.0u"mm"
+    @test to(maximum(WhatsThePoint.boundingbox(Meshes.vertices(r))))[1] == 1.0u"mm"
     b = PointBoundary(r)
     @test unit(first(area(first(surfaces(b))))) == u"mm^2"
 

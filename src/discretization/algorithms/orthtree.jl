@@ -139,11 +139,12 @@ end
 # Discretization
 # ============================================================================
 
-function _discretize_volume(
+function fill_volume(
         cloud::PointCloud{M, C},
         spacing::AbstractSpacing,
         alg::Orthtree{M, T};
-        max_points::Union{Int, Nothing} = nothing,
+        max_points::Union{Integer, Nothing} = nothing,
+        rng::AbstractRNG = default_rng(),
     ) where {M <: Manifold, C, T}
     # Unit of the bare numbers below, re-attached at the exit.
     lu = Unitful.unit(lentype(C))
@@ -169,7 +170,7 @@ function _discretize_volume(
     end
 
     volume_points = _generate_bridson(
-        node_tree, classification, geometry, h, seeds, max_points; factor = alg.bridson_factor,
+        node_tree, classification, geometry, h, seeds, max_points; factor = alg.bridson_factor, rng,
     )
     @debug "Filled the volume" seeds = length(seeds) points = length(volume_points)
     return PointVolume(_points_with_unit(volume_points, lu))

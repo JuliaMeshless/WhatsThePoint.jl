@@ -286,7 +286,7 @@ end
     cloud = PointCloud(PointBoundary(pts), PointVolume([Point(0.5, 0.5, 0.5)]))
     @test Meshes.element(cloud, 21) == Point(0.5, 0.5, 0.5)
     @test view(cloud, 20:21)[2] == Point(0.5, 0.5, 0.5)
-    @test centroid(cloud) ≈ centroid(points(cloud))
+    @test WhatsThePoint.centroid(cloud) ≈ WhatsThePoint._centroid(points(cloud))
     twin = copy(cloud)
     @test twin == cloud && hash(twin) == hash(cloud)
 end

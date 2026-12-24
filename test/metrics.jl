@@ -1,240 +1,54 @@
-@testitem "metrics with default k" setup = [TestData, CommonImports] begin
-    function capture_stdout(f)
-        old_stdout = stdout
-        rd, wr = redirect_stdout()
-        result = f()
-        redirect_stdout(old_stdout)
-        close(wr)
-        output = read(rd, String)
-        close(rd)
-        return output, result
+@testitem "metrics of a regular grid" setup = [CommonImports] begin
+    using Unitful: mm
+
+    # Unit grid with one point pulled to half a spacing from its neighbor.
+    pts = [Point(i * 1.0mm, j * 1.0mm) for i in 0:9 for j in 0:9]
+    cloud = PointCloud(PointBoundary(pts), PointVolume([Point(4.5mm, 4.0mm)]))
+
+    result = metrics(cloud; k = 1)
+    @test result.separation ≈ 0.5mm
+    @test result.fill ≈ 1.0mm
+    @test result.mesh_ratio ≈ 2
+    @test result.min ≈ result.avg
+
+    # `k` counts neighbors, not the point itself: a corner has 2 within 1 mm.
+    corner_block = PointCloud(PointBoundary([Point(i * 1.0mm, j * 1.0mm) for i in 0:1 for j in 0:1]))
+    @test metrics(corner_block; k = 2).max ≈ 1.0mm
+    @test metrics(corner_block; k = 3).max ≈ sqrt(2) * mm
+    @test_throws ArgumentError metrics(corner_block; k = 4)
+end
+
+@testitem "spacing_metrics measures d_NN against the target" setup = [CommonImports] begin
+    grid = [Point(1.0 * i, 1.0 * j) for i in 0:19 for j in 0:19]
+    cloud = PointCloud(PointBoundary(grid))
+
+    exact = spacing_metrics(cloud, 1.0m)
+    @test exact.mean_dnn_h ≈ 1
+    @test exact.cv < 1.0e-12
+    @test exact.p05 ≈ exact.p50 ≈ exact.p95 ≈ 1
+    # Interior points have 4 neighbors at 1 and none before √2 > 1.4.
+    @test 3.5 < exact.coordination < 4
+
+    @test spacing_metrics(cloud, 2.0m).mean_dnn_h ≈ 0.5
+    @test spacing_metrics(cloud, 1.0m; coord_radius = 1.5).coordination > 7
+
+    # Halving the target on one side doubles the ratio there.
+    split = spacing_metrics(cloud, p -> to(p)[1] < 9.5m ? 1.0m : 0.5m)
+    @test split.mean_dnn_h ≈ 1.5
+    @test split.cv > 0.3
+end
+
+@testitem "repel improves spacing_metrics" setup = [CommonImports, OctreeTestData] begin
+    mesh = OctreeTestData.unit_cube_mesh()
+    h = 0.1m
+    cloud = discretize(PointBoundary(mesh, h; rng = Xoshiro(1)), h; alg = Orthtree(mesh), rng = Xoshiro(2))
+    before = spacing_metrics(cloud, h)
+    for after in (
+            spacing_metrics(repel(cloud, h; max_iters = 50), h),
+            spacing_metrics(repel(cloud, h, TriangleOctree(mesh); max_iters = 50), h),
+        )
+        @info "repel" before.cv after.cv before.mean_dnn_h after.mean_dnn_h
+        @test after.mean_dnn_h > before.mean_dnn_h
+        @test after.p05 >= 0.95 * before.p05
     end
-
-    cloud = PointCloud(TestData.BOX_PATH, u"m")
-
-    output, result = capture_stdout(() -> metrics(cloud))
-
-    @test output isa String
-    @test occursin("Cloud Metrics", output)
-    @test occursin("avg. distance to 20 nearest neighbors", output)
-    @test occursin("std. distance to 20 nearest neighbors", output)
-    @test occursin("max. distance to 20 nearest neighbors", output)
-    @test occursin("min. distance to 20 nearest neighbors", output)
-
-    @test result isa NamedTuple
-    @test haskey(result, :avg)
-    @test haskey(result, :std)
-    @test haskey(result, :max)
-    @test haskey(result, :min)
-    @test haskey(result, :k)
-end
-
-@testitem "metrics with custom k" setup = [TestData, CommonImports] begin
-    function capture_stdout(f)
-        old_stdout = stdout
-        rd, wr = redirect_stdout()
-        result = f()
-        redirect_stdout(old_stdout)
-        close(wr)
-        output = read(rd, String)
-        close(rd)
-        return output, result
-    end
-
-    cloud = PointCloud(TestData.BOX_PATH, u"m")
-
-    output, result = capture_stdout(() -> metrics(cloud; k = 10))
-
-    @test output isa String
-    @test occursin("Cloud Metrics", output)
-    @test occursin("avg. distance to 10 nearest neighbors", output)
-    @test occursin("std. distance to 10 nearest neighbors", output)
-    @test occursin("max. distance to 10 nearest neighbors", output)
-    @test occursin("min. distance to 10 nearest neighbors", output)
-
-    @test result isa NamedTuple
-    @test haskey(result, :avg)
-    @test haskey(result, :std)
-    @test haskey(result, :max)
-    @test haskey(result, :min)
-    @test haskey(result, :k)
-end
-
-@testitem "metrics with small k" setup = [TestData, CommonImports] begin
-    function capture_stdout(f)
-        old_stdout = stdout
-        rd, wr = redirect_stdout()
-        result = f()
-        redirect_stdout(old_stdout)
-        close(wr)
-        output = read(rd, String)
-        close(rd)
-        return output, result
-    end
-
-    cloud = PointCloud(TestData.BOX_PATH, u"m")
-
-    output, result = capture_stdout(() -> metrics(cloud; k = 5))
-
-    @test output isa String
-    @test occursin("avg. distance to 5 nearest neighbors", output)
-    @test result isa NamedTuple
-    @test haskey(result, :avg)
-    @test haskey(result, :std)
-    @test haskey(result, :max)
-    @test haskey(result, :min)
-    @test haskey(result, :k)
-end
-
-@testitem "metrics statistics verification" setup = [TestData, CommonImports] begin
-    function capture_stdout(f)
-        old_stdout = stdout
-        rd, wr = redirect_stdout()
-        result = f()
-        redirect_stdout(old_stdout)
-        close(wr)
-        output = read(rd, String)
-        close(rd)
-        return output, result
-    end
-
-    cloud = PointCloud(TestData.BOX_PATH, u"m")
-
-    output, _ = capture_stdout(() -> metrics(cloud; k = 10))
-
-    lines = split(output, '\n')
-    stats_lines = filter(line -> occursin("distance to", line), lines)
-
-    @test length(stats_lines) == 4
-
-    for line in stats_lines
-        @test occursin(r"\d+\.?\d*(?:[eE][+-]?\d+)?", line)
-    end
-end
-
-@testitem "metrics with minimal cloud" setup = [TestData, CommonImports] begin
-    function capture_stdout(f)
-        old_stdout = stdout
-        rd, wr = redirect_stdout()
-        result = f()
-        redirect_stdout(old_stdout)
-        close(wr)
-        output = read(rd, String)
-        close(rd)
-        return output, result
-    end
-
-    points = Point.([(i * 1.0, 0.0, 0.0) for i in 1:25])
-    small_cloud = PointCloud(PointBoundary(points))
-
-    output, result = capture_stdout(() -> metrics(small_cloud; k = 10))
-    @test occursin("Cloud Metrics", output)
-    @test result isa NamedTuple
-    @test haskey(result, :avg)
-    @test haskey(result, :std)
-    @test haskey(result, :max)
-    @test haskey(result, :min)
-    @test haskey(result, :k)
-
-    output2, result2 = capture_stdout(() -> metrics(small_cloud; k = 20))
-    @test occursin("Cloud Metrics", output2)
-    @test result2 isa NamedTuple
-    @test result2.k == 20
-end
-
-@testitem "spacing_metrics return shape" setup = [TestData, CommonImports] begin
-    boundary = PointBoundary(TestData.BOX_PATH, u"m")
-    octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)
-    spacing = _relative_spacing(boundary)
-    cloud = discretize(boundary, spacing; alg = SlakKosec(octree), max_points = 50)
-
-    result = spacing_metrics(cloud, spacing)
-
-    @test result isa NamedTuple
-    @test haskey(result, :max_error)
-    @test haskey(result, :mean_error)
-    @test haskey(result, :std_error)
-    @test haskey(result, :k)
-    @test result.k == 20
-    @test isfinite(result.max_error)
-    @test isfinite(result.mean_error)
-    @test isfinite(result.std_error)
-    @test result.max_error >= result.mean_error
-    @test result.mean_error >= 0
-end
-
-@testitem "spacing_metrics custom k" setup = [TestData, CommonImports] begin
-    boundary = PointBoundary(TestData.BOX_PATH, u"m")
-    octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)
-    spacing = _relative_spacing(boundary)
-    cloud = discretize(boundary, spacing; alg = SlakKosec(octree), max_points = 50)
-
-    for k in (5, 10, 20)
-        result = spacing_metrics(cloud, spacing; k = k)
-        @test result.k == k
-        @test isfinite(result.mean_error)
-    end
-end
-
-@testitem "spacing_metrics penalizes mismatched target" setup = [TestData, CommonImports] begin
-    using Unitful: m
-
-    boundary = PointBoundary(TestData.BOX_PATH, u"m")
-    octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)
-    spacing_correct = _relative_spacing(boundary)
-    cloud = discretize(boundary, spacing_correct; alg = SlakKosec(octree), max_points = 50)
-
-    spacing_too_large = ConstantSpacing(100 * spacing_correct.Δx)
-    spacing_too_small = ConstantSpacing(spacing_correct.Δx / 100)
-
-    err_good = spacing_metrics(cloud, spacing_correct)
-    err_large = spacing_metrics(cloud, spacing_too_large)
-    err_small = spacing_metrics(cloud, spacing_too_small)
-
-    @test err_large.mean_error > err_good.mean_error
-    @test err_small.mean_error > err_good.mean_error
-end
-
-@testitem "spacing_metrics tracks repel" setup = [TestData, CommonImports] begin
-    boundary = PointBoundary(TestData.BOX_PATH, u"m")
-    octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)
-    spacing = _relative_spacing(boundary)
-    cloud = discretize(boundary, spacing; alg = SlakKosec(octree), max_points = 50)
-
-    pre = spacing_metrics(cloud, spacing)
-
-    new_cloud = repel(cloud, spacing, octree; max_iters = 20)
-    post = spacing_metrics(new_cloud, spacing)
-
-    @test isfinite(pre.mean_error)
-    @test isfinite(post.mean_error)
-    # Sanity only — exact preservation is future work. Confirms repel doesn't
-    # catastrophically destroy the spacing relationship.
-    @test post.mean_error < 10 * pre.mean_error + 1
-end
-
-@testitem "spacing_fidelity_metrics" setup = [TestData, CommonImports] begin
-    boundary = PointBoundary(TestData.BOX_PATH, u"m")
-    octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)
-    spacing = _relative_spacing(boundary)
-    cloud = discretize(boundary, spacing; alg = SlakKosec(octree), max_points = 50)
-
-    result = spacing_fidelity_metrics(cloud, spacing)
-    @test hasproperty(result, :mean_dnn_h)
-    @test hasproperty(result, :cv)
-    @test hasproperty(result, :p05)
-    @test hasproperty(result, :p50)
-    @test hasproperty(result, :p95)
-    @test hasproperty(result, :coordination)
-    @test isfinite(result.mean_dnn_h)
-    @test result.mean_dnn_h > 0
-    @test result.cv >= 0
-    @test result.p05 <= result.p50 <= result.p95
-    @test result.coordination >= 0
-    @test result.k > 0
-    @test result.coord_radius == 1.4
-
-    # Custom coord_radius changes the coordination count
-    r2 = spacing_fidelity_metrics(cloud, spacing; coord_radius = 2.0)
-    @test r2.coordination >= result.coordination
 end

@@ -91,18 +91,18 @@ end
     @testset "centroid" begin
         pts = [Point(1.0, 1.0), Point(3.0, 3.0), Point(5.0, 5.0)]
         vol = PointVolume(pts)
-        c = centroid(vol)
+        c = WhatsThePoint.centroid(vol)
         @test c isa Point
-        expected = centroid(pts)
+        expected = WhatsThePoint._centroid(pts)
         @test to(c) == to(expected)
     end
 
     @testset "boundingbox" begin
         pts = [Point(1.0, 1.0), Point(3.0, 3.0), Point(5.0, 5.0)]
         vol = PointVolume(pts)
-        bbox = boundingbox(vol)
+        bbox = WhatsThePoint.boundingbox(vol)
         @test bbox isa Box
-        expected = boundingbox(pts)
+        expected = WhatsThePoint._boundingbox(pts)
         @test bbox == expected
     end
 end

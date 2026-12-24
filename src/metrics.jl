@@ -1,132 +1,58 @@
 """
-    metrics(cloud::PointCloud; k=20)
+    metrics(cloud::PointCloud; k = 20) -> NamedTuple
 
-Compute distance statistics (mean, std, max, min) to the `k` nearest neighbors for all points
-in the cloud. Useful for assessing point distribution quality before and after repulsion.
+Distances between the points of a cloud, boundary included:
 
-Also reports the global *separation* and *fill* distances and their ratio, the
-quasi-uniformity quality measure most relevant to meshless stencil conditioning:
-
-- `separation` — the smallest nearest-neighbor distance anywhere in the cloud.
-  Small values signal near-coincident points (the source of singular RBF-FD stencils).
-- `fill` — the largest nearest-neighbor distance (a proxy for the worst covering gap).
-- `mesh_ratio` — `fill / separation` (≥ 1). Closer to 1 means a more uniform,
-  blue-noise-like cloud; large values indicate clustering and voids coexisting.
-
-Returns a `NamedTuple` with fields `avg`, `std`, `max`, `min`, `separation`, `fill`,
-`mesh_ratio`, and `k`.
+- `avg`, `std`, `max`, `min` — mean over all points of the respective statistic of the distances
+  to a point's `k` nearest neighbors (itself excluded).
+- `separation` — the smallest nearest-neighbor distance anywhere in the cloud. Small values
+  signal near-coincident points, the source of singular RBF-FD stencils.
+- `fill` — the largest nearest-neighbor distance, a proxy for the worst covering gap.
+- `mesh_ratio` — `fill / separation` (≥ 1). Closer to 1 means a more uniform cloud; large
+  values indicate clusters and voids side by side.
 """
-function metrics(cloud::PointCloud; k = 20)
-    method = KNearestSearch(cloud, k)
-    results = searchdists(cloud, method)
-    r = map(x -> x[2][2:end], results) # x[2] = distances, [2:end] skips self
-    nn = map(first, r) # per-point nearest-neighbor distance
-    avg = mean(mean.(r))
-    σ = mean(std.(r))
-    mx = mean(maximum.(r))
-    mn = mean(minimum.(r))
-    separation = minimum(nn)
-    fill = maximum(nn)
-    mesh_ratio = ustrip(fill / separation)
-    println("Cloud Metrics")
-    println("-------------")
-    println("avg. distance to $k nearest neighbors: $avg")
-    println("std. distance to $k nearest neighbors: $σ")
-    println("max. distance to $k nearest neighbors: $mx")
-    println("min. distance to $k nearest neighbors: $mn")
-    println("separation (min nearest-neighbor distance): $separation")
-    println("fill (max nearest-neighbor distance):       $fill")
-    println("mesh ratio (fill / separation, ≥1):         $mesh_ratio")
-    return (; avg, std = σ, max = mx, min = mn, separation, fill, mesh_ratio, k)
-end
-
-"""
-    spacing_metrics(cloud::PointCloud, spacing::SpacingLike; k=20)
-
-Measure how closely the point distribution matches the target `spacing` function.
-
-For each point `xᵢ`, the local actual spacing is estimated as the mean distance to
-its `k` nearest neighbors (self excluded). The per-point relative error is
-
-    errorᵢ = |r̄ᵢ − s(xᵢ)| / s(xᵢ)
-
-Returns a `NamedTuple` `(max_error, mean_error, std_error, k)`. Use before and after
-`repel` (or any placement step) to quantify spacing preservation.
-"""
-function spacing_metrics(cloud::PointCloud, spacing::SpacingLike; k = 20)
-    pts = points(cloud)
-    method = KNearestSearch(cloud, k)
-    results = searchdists(cloud, method)
-
-    h = _as_spacing(spacing)
-    target = h.(pts)
-    actual = map(r -> mean(@view r[2][2:end]), results)
-    errors = @. Unitful.NoUnits(abs(actual - target) / target)
-
+function metrics(cloud::PointCloud; k::Integer = 20)
+    _, dists = _knn(points(cloud), k)
+    lu = _len_unit(points(cloud))
+    separation, fill = extrema(first, dists)
     return (;
-        max_error = maximum(errors),
-        mean_error = mean(errors),
-        std_error = std(errors),
+        avg = mean(mean, dists) * lu,
+        std = mean(std, dists) * lu,
+        max = mean(last, dists) * lu,
+        min = mean(first, dists) * lu,
+        separation = separation * lu,
+        fill = fill * lu,
+        mesh_ratio = fill / separation,
         k,
     )
 end
 
 """
-    spacing_fidelity_metrics(cloud::PointCloud, spacing::SpacingLike; k=30, coord_radius=1.4)
+    spacing_metrics(cloud::PointCloud, spacing; k = 30, coord_radius = 1.4) -> NamedTuple
 
-Per-point spacing fidelity: how well each point's nearest-neighbor distance matches
-the prescribed spacing `h(x)`.
+How well each point's nearest-neighbor distance `d_NN` matches the prescribed spacing `h`:
 
-Computes `d_NN(i) / h(x_i)` for every point and returns:
-
-- `mean_dnn_h` — mean of the distribution (ideal ≈ 0.74 for 3D blue-noise)
-- `cv` — coefficient of variation `std / mean` (lower = more uniform)
-- `p05`, `p50`, `p95` — percentiles of `d_NN/h` (tight spread = good)
-- `coordination` — mean count of neighbors within `coord_radius · h` (ideal ≈ 12–14
-  for 3D blue-noise packing)
+- `mean_dnn_h` — mean of `d_NN / h` (≈ 0.8 for the default `Orthtree` fill, ≈ 1.0 for `SlakKosec`)
+- `cv` — coefficient of variation `std / mean` of `d_NN / h` (lower = more uniform)
+- `p05`, `p50`, `p95` — percentiles of `d_NN / h` (tight spread = good)
+- `coordination` — mean number of neighbors within `coord_radius * h`, among the `k` nearest
 - `k`, `coord_radius`
+
+Use it before and after [`repel`](@ref) to see whether the relaxation helped.
 """
-function spacing_fidelity_metrics(
-        cloud::PointCloud{M, C}, spacing::SpacingLike; k = 30, coord_radius = 1.4,
+function spacing_metrics(
+        cloud::PointCloud{M, C}, spacing::SpacingLike; k::Integer = 30, coord_radius::Real = 1.4,
     ) where {M, C}
     T = CoordRefSystems.mactype(C)
     pts = points(cloud)
-    n = length(pts)
-    k = min(n, k)
-    method = KNearestSearch(cloud, k)
-    results = searchdists(cloud, method)
+    k = min(k, length(pts) - 1)
+    _, dists = _knn(pts, k)
     s = _as_spacing(spacing)
-    lu = Unitful.unit(lentype(C))
+    h = map(p -> T(ustrip(_len_unit(pts), s(p))), pts)
 
-    dnn_h = Vector{T}(undef, n)
-    coord = Vector{Int}(undef, n)
-    for i in 1:n
-        ids, dists = results[i]
-        h = ustrip(lu, s(pts[i]))
-        d_min = typemax(T)
-        c = 0
-        for (j, d) in zip(ids, dists)
-            j == i && continue
-            du = ustrip(d)
-            d_min = min(d_min, du)
-            du <= coord_radius * h && (c += 1)
-        end
-        dnn_h[i] = d_min / h
-        coord[i] = c
-    end
-
+    dnn_h = map((d, hᵢ) -> first(d) / hᵢ, dists, h)
+    coordination = mean(((d, hᵢ),) -> count(<=(coord_radius * hᵢ), d), zip(dists, h))
     μ = mean(dnn_h)
-    cv = std(dnn_h) / μ
-    qs = quantile(dnn_h, T[0.05, 0.5, 0.95])
-
-    return (;
-        mean_dnn_h = μ,
-        cv,
-        p05 = qs[1],
-        p50 = qs[2],
-        p95 = qs[3],
-        coordination = mean(coord),
-        k,
-        coord_radius,
-    )
+    p05, p50, p95 = quantile(dnn_h, T[0.05, 0.5, 0.95])
+    return (; mean_dnn_h = μ, cv = std(dnn_h) / μ, p05, p50, p95, coordination, k, coord_radius)
 end

@@ -69,11 +69,12 @@ function SlakKosec(n::Integer = 10)
 end
 SlakKosec(octree::TriangleOctree) = SlakKosec(10, octree)
 
-function _discretize_volume(
+function fill_volume(
         cloud::PointCloud{𝔼{3}, C},
         spacing::AbstractSpacing,
         alg::SlakKosec;
-        max_points::Union{Int, Nothing} = nothing,
+        max_points::Union{Integer, Nothing} = nothing,
+        rng::AbstractRNG = default_rng(),
     ) where {C}
     T = CoordRefSystems.mactype(C)
     lu = Unitful.unit(lentype(C))
@@ -96,7 +97,7 @@ function _discretize_volume(
         i += 1
         r = _spacing_value(T, h, pts[i])
         for _ in 1:alg.n
-            d = randn(SVector{3, T})
+            d = randn(rng, SVector{3, T})
             c = pts[i] + r * d / norm(d)
             _is_clear(grid, pts, c, slack * r) || continue
             is_inside(Point((c .* lu)...)) || continue

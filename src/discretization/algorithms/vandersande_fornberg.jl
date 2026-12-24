@@ -8,11 +8,12 @@ See: Van der Sande, K. & Fornberg, B. (2021). *SIAM J. Sci. Comput.*, 43(1).
 """
 struct VanDerSandeFornberg <: AbstractNodeGenerationAlgorithm end
 
-function _discretize_volume(
+function fill_volume(
         cloud::PointCloud{𝔼{3}, C},
         spacing::ConstantSpacing,
         ::VanDerSandeFornberg;
-        max_points::Union{Int, Nothing} = nothing,
+        max_points::Union{Integer, Nothing} = nothing,
+        rng::AbstractRNG = default_rng(),
     ) where {C}
     max_points = @something(max_points, 10_000_000)
     h = uconvert(Unitful.unit(lentype(C)), spacing())
@@ -27,7 +28,7 @@ function _discretize_volume(
     pdp_grid = CartesianGrid(S(minimum(bbox)), S(maximum(bbox)), (dx, dy))
     pdp = Meshes.vertices(pdp_grid)
     T = CoordRefSystems.mactype(C)
-    heights = rand(T, length(pdp)) * h * 0.01 .+ coords(minimum(bbox)).z
+    heights = rand(rng, T, length(pdp)) * h * 0.01 .+ coords(minimum(bbox)).z
     _, current_id = findmin(heights)
     p = pdp[current_id]
     new_points = Point{𝔼{3}, C}[]
@@ -37,14 +38,12 @@ function _discretize_volume(
     r = h * 0.99
     search_method = BallSearch(pdp, MetricBall(r))
 
-    prog = ProgressUnknown(; desc = "generating nodes", spinner = true)
     while coords(last(new_points)).z < coords(maximum(bbox)).z
         if length(new_points) >= max_points
             @warn "discretization stopping early, reached max points ($max_points)"
             break
         end
 
-        ProgressMeter.next!(prog; spinner = spinner_icons)
         inside_ids = search(p, search_method)
 
         xydist = map(pdp_inside -> norm(p - pdp_inside), @view pdp[inside_ids])
@@ -60,7 +59,6 @@ function _discretize_volume(
         push!(new_points, Point(c.x, c.y, heights[current_id]))
     end
     new_points = new_points[isinside(new_points, cloud)]
-    ProgressMeter.finish!(prog)
 
     return PointVolume(new_points)
 end

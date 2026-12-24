@@ -7,32 +7,22 @@ using StaticArrays
 using StructArrays
 using NearestNeighbors
 using NearestNeighbors: knn, knn!, nn, inrange
-using ChunkSplitters
 using OhMyThreads: tmap, tmap!, tmapreduce, TaskLocalValue
 using OrderedCollections: LittleDict
 using Statistics
-using Random
-using FileIO
-using ProgressMeter
+using Random: Random, AbstractRNG, Xoshiro, default_rng
 using GeoIO
 using WriteVTK
 using Graphs: Graphs, SimpleGraph, add_edge!, connected_components
-
 using Unitful
 
 import Meshes: Manifold, Domain
 import Meshes: centroid, boundingbox, discretize, to, crs
 import Meshes: elements, nelements, lentype, normal, area
-# Point, coords, centroid, boundingbox from Meshes.jl; isinside and points defined locally
-export Point, coords, isinside, centroid, boundingbox, points
-export KNearestSearch, BallSearch, MetricBall, search, searchdists
 
-const spinner_icons = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 const Angle{T} = Union{Quantity{T, NoDims, typeof(u"rad")}, Quantity{T, NoDims, typeof(u"°")}}
 
 include("utils.jl")
-export metrics, spacing_metrics, spacing_fidelity_metrics
-
 include("geometry.jl")
 
 # Orthtree spatial indexing
@@ -41,79 +31,86 @@ include("octree/geometric_utils.jl")
 include("octree/triangle_octree.jl")
 include("octree/segment_quadtree.jl")
 include("octree/spacing_criterion.jl")
-export TriangleOctree, num_leaves, num_triangles, has_consistent_normals
-export SegmentQuadtree, num_segments
 
-include("points.jl")
-
-include("shadow.jl")
-export ShadowPoints
-
-# Topology must come before surface/volume/cloud since they use topology types
+# Point clouds. Topology comes first: the other types store it.
 include("topology.jl")
-export AbstractTopology, NoTopology, KNNTopology, RadiusTopology
-export neighbors, hastopology, set_topology, rebuild_topology!
-
 include("surface.jl")
-export AbstractSurface, PointSurface, SurfaceElement
-export normal, area
-
 include("volume.jl")
-export PointVolume
-
 include("boundary.jl")
-export PointBoundary, surfaces, namedsurfaces, names, hassurface
-
 include("cloud.jl")
-export PointCloud, boundary, volume, topology
-
-include("normals.jl")
-export compute_normals, orient_normals!, update_normals!
 
 include("neighbors.jl")
-
+include("normals.jl")
 include("surface_operations.jl")
-export generate_shadows, combine_surfaces!, split_surface!
-
+include("shadow.jl")
 include("isinside.jl")
-export isinside
 
 include("discretization/spacings.jl")
-export AbstractSpacing, ConstantSpacing, LogLike, BoundaryLayerSpacing
-
 include("discretization/discretization.jl")
-export AbstractNodeGenerationAlgorithm, SlakKosec, VanDerSandeFornberg, FornbergFlyer, Orthtree
-export discretize, suggest_spacing
-
 include("surface_sampling.jl")
-export sample_surface
-
 include("repel_forces.jl")
-export RepelForceModel, InverseDistanceForce, SpacingEquilibriumForce, StrongSpacingForce,
-    ClippedSpacingForce, compute_force
-
 include("repel.jl")
-export repel
-
 include("metrics.jl")
-
 include("io.jl")
-export import_mesh, import_surface, geometry_info, visualize, save, export_vtk
 
-# visualize function is defined in WhatsThePointMakieExt when Makie is loaded
 """
     visualize(x; kwargs...)
 
-Plot a `PointCloud`, `PointBoundary`, or `PointSurface` with Makie. Requires a
-Makie backend to be loaded (e.g. `using GLMakie`); the implementation lives in
-the `WhatsThePointMakieExt` package extension.
+Plot a `PointCloud`, `PointBoundary`, or `PointSurface`, in 2D or 3D, with one color per surface.
+Load a Makie backend first, e.g. `using GLMakie`. Returns the `Figure`; `kwargs` go to Makie's
+`meshscatter!` (3D) or `scatter!` (2D).
 """
-function visualize end
+visualize(x; kwargs...) = throw(
+    ArgumentError(
+        "no method to plot a $(nameof(typeof(x))) — load a Makie backend first, e.g. `using GLMakie`"
+    )
+)
 
-# Backward compatibility for deprecated Meshes.jl pointify
-Base.@deprecate pointify(x) points(x)
+# ----------------------------------------------------------------------------
+# Public names
+# ----------------------------------------------------------------------------
 
-######################################################
+# From a mesh to a boundary
+export import_mesh, geometry_info, suggest_spacing, sample_surface
+
+# Point clouds and what they are made of
+export PointCloud, PointBoundary, PointSurface, PointVolume
+export points, normal, area, surfaces, namedsurfaces, hassurface
+export compute_normals, orient_normals!, update_normals!
+export split_surface!, combine_surfaces!
+export ShadowPoints, generate_shadows
+
+# Filling the volume
+export discretize, isinside
+export AbstractSpacing, ConstantSpacing, LogLike, BoundaryLayerSpacing
+export AbstractNodeGenerationAlgorithm, SlakKosec, VanDerSandeFornberg, FornbergFlyer, Orthtree
+export TriangleOctree
+
+# Improving and judging it
+export repel
+export RepelForceModel, ClippedSpacingForce, InverseDistanceForce, SpacingEquilibriumForce,
+    StrongSpacingForce
+export metrics, spacing_metrics
+
+# Connecting and exporting it
+export AbstractTopology, NoTopology, KNNTopology, RadiusTopology
+export neighbors, hastopology, set_topology, rebuild_topology!
+export visualize, export_vtk
+
+# Supported, but not exported: `boundary`, `topology` and `volume` also exist in Meshes, and
+# `Point`, `volume` and `boundingbox` in Makie, so exporting them would make the plain names
+# unusable next to those packages.
+@static if VERSION >= v"1.11"
+    eval(
+        Expr(
+            :public,
+            :boundary, :volume, :topology, :Point, :coords, :centroid, :boundingbox,
+            :import_surface, :minimum_spacing, :fill_volume, :compute_force,
+            :SegmentQuadtree, :SurfaceElement,
+        )
+    )
+end
+
 using PrecompileTools
 
 @setup_workload begin

@@ -1,11 +1,4 @@
 """
-    abstract type AbstractSurface{M<:Manifold,C<:CRS} end
-
-A surface of a [`PointSurface`](@ref).
-"""
-abstract type AbstractSurface{M <: Manifold, C <: CRS} <: Domain{M, C} end
-
-"""
     struct SurfaceElement{M,C,N,A}
 
 Representation of a point on a `<:PointSurface`.
@@ -20,7 +13,7 @@ Meshes.crs(::Type{<:SurfaceElement{M, C}}) where {M, C} = C
 Meshes.crs(se::SurfaceElement) = crs(se.point)
 
 """
-    struct PointSurface{M,C,T,G} <: AbstractSurface{M,C}
+    struct PointSurface{M,C,T,G} <: Domain{M,C}
 
 This is a typical representation of a surface via points.
 
@@ -30,13 +23,14 @@ This is a typical representation of a surface via points.
 - `T<:AbstractTopology` - topology type for surface-local connectivity
 - `G<:StructVector` - storage type for surface elements
 """
-struct PointSurface{M <: Manifold, C <: CRS, T <: AbstractTopology, G <: StructVector} <: AbstractSurface{M, C}
+struct PointSurface{M <: Manifold, C <: CRS, T <: AbstractTopology, G <: StructVector} <: Domain{M, C}
     geoms::G
     topology::T
     function PointSurface(
             geoms::G,
             topology::T = NoTopology(),
         ) where {G <: StructVector, T <: AbstractTopology}
+        isempty(geoms) && throw(ArgumentError("a surface needs at least one point"))
         p = first(geoms.point)
         M = manifold(p)
         C = crs(p)
@@ -50,7 +44,11 @@ function PointSurface(
         areas::A;
         topology::T = NoTopology(),
     ) where {M <: Manifold, C <: CRS, N, A, T <: AbstractTopology}
-    @assert length(points) == length(normals) == length(areas) "All inputs must be same length. Got $(length(points)), $(length(normals)), $(length(areas))."
+    length(points) == length(normals) == length(areas) || throw(
+        DimensionMismatch(
+            "got $(length(points)) points, $(length(normals)) normals and $(length(areas)) areas"
+        )
+    )
     geoms = StructArray{SurfaceElement}((points, normals, areas))
     return PointSurface(geoms, topology)
 end
@@ -64,7 +62,7 @@ function PointSurface(
     p = _get_underlying_vector(pts)
     return PointSurface(p, normals, areas; topology = topology)
 end
-_get_underlying_vector(pts::SubDomain) = pts.domain[pts.inds]
+_get_underlying_vector(pts::SubDomain) = parent(pts)[parentindices(pts)]
 _get_underlying_vector(pts::AbstractVector) = pts
 
 function PointSurface(points::AbstractVector, normals; topology = NoTopology())
@@ -77,7 +75,7 @@ end
 Surface from bare points: normals are estimated from the `k` nearest points and oriented
 outward, and areas are estimated from the local point density.
 """
-function PointSurface(points::AbstractVector; k::Int = 5, topology = NoTopology())
+function PointSurface(points::AbstractVector; k::Integer = 5, topology = NoTopology())
     normals = orient_normals!(compute_normals(points; k), points; k)
     return PointSurface(points, normals; topology)
 end
@@ -108,10 +106,8 @@ Return vector of point coordinates for all surface elements.
 points(surf::PointSurface) = parent(surf).point
 Meshes.elements(surf::PointSurface) = (elem for elem in parent(surf))
 Meshes.nelements(surf::PointSurface) = length(parent(surf))
-Meshes.centroid(surf::PointSurface) = centroid(points(surf))
-Meshes.boundingbox(surf::PointSurface) = boundingbox(points(surf))
-
-ChunkSplitters.is_chunkable(::PointSurface) = true
+Meshes.centroid(surf::PointSurface) = _centroid(points(surf))
+Meshes.boundingbox(surf::PointSurface) = _boundingbox(points(surf))
 
 Base.view(surf::PointSurface, range::UnitRange) = view(parent(surf), range)
 Base.view(surf::PointSurface, range::StepRange) = view(parent(surf), range)
@@ -159,17 +155,17 @@ neighbors(surf::PointSurface) = neighbors(topology(surf))
 
 Return neighbors of point `i` in surface-local indices. Throws error if no topology.
 """
-neighbors(surf::PointSurface, i::Int) = neighbors(topology(surf), i)
+neighbors(surf::PointSurface, i::Integer) = neighbors(topology(surf), i)
 
 """
     set_topology(surf::PointSurface, ::Type{KNNTopology}, k::Int)
 
 Build and return new surface with k-nearest neighbor topology.
 """
-function set_topology(surf::PointSurface, ::Type{KNNTopology}, k::Int)
+function set_topology(surf::PointSurface, ::Type{KNNTopology}, k::Integer)
     pts = points(surf)
     adj = _build_knn_neighbors(pts, k)
-    topo = KNNTopology(adj, k)
+    topo = KNNTopology(adj, Int(k))
     return PointSurface(copy(parent(surf)), topo)
 end
 
@@ -196,10 +192,6 @@ function rebuild_topology!(surf::PointSurface)
     return nothing
 end
 
-function generate_shadows(surf::PointSurface, shadow::ShadowPoints)
-    return generate_shadows(to(surf), normal(surf), shadow)
-end
-
 # pretty printing
 function Base.show(io::IO, ::MIME"text/plain", surf::PointSurface{M, C}) where {M, C}
     println(io, "PointSurface{$M,$C}")
@@ -218,4 +210,4 @@ function Base.show(io::IO, ::MIME"text/plain", surf::PointSurface{M, C}) where {
     return nothing
 end
 
-Base.show(io::IO, ::PointSurface) = println(io, "PointSurface")
+Base.show(io::IO, surf::PointSurface) = print(io, "PointSurface($(length(surf)) points)")
