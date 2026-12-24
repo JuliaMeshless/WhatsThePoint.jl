@@ -48,7 +48,6 @@ layout):
 - `leaf_classes(g)`             → per-leaf classification cache, or `nothing`
 - `_signed_distance(g, p)`      → signed distance to the boundary (negative inside)
 - `domain_bounds(g)`            → `(min, max)::NTuple{2,SVector{N,T}}`
-- `project_to_boundary(g, p, offset)` → `(SVector{N,T}, element_id::Int)`
 
 Provided generically on top of that contract (do not reimplement per index —
 tolerance and fast-path fixes must not fork between dimensions):
@@ -138,10 +137,6 @@ domain_bounds(g::TriangleOctree) = (g.index.bbox_min, g.index.bbox_max)
 @inline _signed_distance(g::TriangleOctree{T}, p::SVector{3, T}) where {T} =
     _compute_signed_distance_octree(p, g.index, g.tree)
 
-"Project `p` onto the boundary, returning (projected point, boundary element id).
-Delegates to the `repel` projection kernel (defined later in the module)."
-project_to_boundary(g::TriangleOctree, p, offset) = _project_to_boundary(p, g, offset)
-
 const _BBOX_EXPANSION = 1.02
 const _DEGENERATE_EPS = 1.0e-10
 
@@ -227,7 +222,8 @@ function TriangleIndex(::Type{T}, mesh::SimpleMesh) where {T <: Real}
     verts = Meshes.vertices(mesh)
     vertices = Vector{SVector{3, T}}(undef, length(verts))
     @inbounds for i in eachindex(verts)
-        vertices[i] = _extract_vertex(T, verts[i], len_unit)
+        # Adding zero turns -0.0 into 0.0; the pseudonormal keys below tell them apart.
+        vertices[i] = _extract_vertex(T, verts[i], len_unit) .+ zero(T)
     end
 
     n = Meshes.nelements(mesh)
@@ -249,7 +245,9 @@ function TriangleIndex(::Type{T}, mesh::SimpleMesh) where {T <: Real}
         # Precompute unit face normal.
         nrm = cross(b - a, c - a)
         mag = norm(nrm)
-        @inbounds face[i] = mag < eps(T) * 100 ? zero(SVector{3, T}) : nrm / mag
+        # Degenerate relative to the triangle's own size: slivers have no usable normal.
+        longest_sq = max(sum(abs2, b - a), sum(abs2, c - b), sum(abs2, a - c))
+        @inbounds face[i] = mag <= 8 * eps(T) * longest_sq ? zero(SVector{3, T}) : nrm / mag
     end
 
     # Angle-weighted pseudonormals (Bærentzen & Aanæs 2005) for exact sign
@@ -278,6 +276,12 @@ function TriangleIndex(::Type{T}, mesh::SimpleMesh) where {T <: Real}
     return TriangleIndex(vertices, triangles, face, edge, vertex, bbox_min, bbox_max, len_unit)
 end
 
+# A flat axis gets a little thickness, relative to the others, so the root box has volume.
+function _flat_axis_padding(extents::T...) where {T}
+    longest = maximum(extents)
+    return iszero(longest) ? one(T) : longest * T(1.0e-6)
+end
+
 # Bounding box from raw vertices (used at construction time before the
 # TriangleIndex is assembled).
 function _compute_bbox_raw(vertices::Vector{SVector{3, T}}) where {T}
@@ -288,7 +292,7 @@ function _compute_bbox_raw(vertices::Vector{SVector{3, T}}) where {T}
         min_y = min(min_y, v[2]); max_y = max(max_y, v[2])
         min_z = min(min_z, v[3]); max_z = max(max_z, v[3])
     end
-    eps_val = max(eps(T) * 100, T(_DEGENERATE_EPS))
+    eps_val = _flat_axis_padding(max_x - min_x, max_y - min_y, max_z - min_z)
     min_x == max_x && (min_x -= eps_val; max_x += eps_val)
     min_y == max_y && (min_y -= eps_val; max_y += eps_val)
     min_z == max_z && (min_z -= eps_val; max_z += eps_val)
@@ -305,8 +309,8 @@ end
 @inline function _corner_angle(vc::SVector{3, T}, va::SVector{3, T}, vb::SVector{3, T}) where {T}
     u = va - vc
     w = vb - vc
-    den = sqrt(dot(u, u) * dot(w, w))
-    den < eps(T) && return zero(T)
+    den = norm(u) * norm(w)
+    iszero(den) && return zero(T)
     return acos(clamp(dot(u, w) / den, -one(T), one(T)))
 end
 
@@ -358,7 +362,9 @@ function has_consistent_normals(index::TriangleIndex{T}) where {T}
 
             if existing !== nothing
                 (_, other_va, other_vb) = existing
-                same_direction = (va ≈ other_va && vb ≈ other_vb)
+                # Exact, like the keys: `≈` is relative to the distance from the origin and
+                # calls both ends of a short edge equal.
+                same_direction = (va == other_va && vb == other_vb)
                 if same_direction
                     return false
                 end
@@ -381,8 +387,10 @@ closed surfaces.
 """
 function _signed_volume(index::TriangleIndex{T}) where {T <: Real}
     vol = zero(T)
+    # Measured from the mesh's center: far from the origin the terms are large and cancel.
+    origin = (index.bbox_min + index.bbox_max) / 2
     @inbounds for i in 1:num_triangles(index)
-        v1, v2, v3 = _get_triangle_vertices(index, i)
+        v1, v2, v3 = _get_triangle_vertices(index, i) .- Ref(origin)
         vol += dot(v1, cross(v2, v3))
     end
     return vol / 6

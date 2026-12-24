@@ -35,8 +35,6 @@ end
 end
 
 @testitem "VanDerSandeFornberg" setup = [TestData, CommonImports] begin
-    @test_skip "Temporarily skipped - slow without octree acceleration"
-
     bnd = PointBoundary(TestData.BOX_PATH, u"m")
     spacing = _relative_spacing(bnd)
 
@@ -71,13 +69,44 @@ end
     )
 end
 
-@testitem "max_points cap" setup = [TestData, CommonImports] begin
+@testitem "SlakKosec fills the domain at the prescribed spacing" setup = [CommonImports, OctreeTestData] begin
+    using NearestNeighbors: KDTree, knn
+
+    mesh = OctreeTestData.unit_cube_mesh()
+    h = 0.1
+    bnd = PointBoundary(mesh, h * m)
+    for alg in (SlakKosec(TriangleOctree(mesh)), SlakKosec())
+        Random.seed!(1)
+        # No cap: the fill has to stop by itself.
+        cloud = discretize(bnd, h * m; alg)
+        x = [ustrip.(to(p)) for p in points(cloud)]
+        _, dists = knn(KDTree(x), x, 2)
+        closest = minimum(last, dists[(length(WhatsThePoint.boundary(cloud)) + 1):end])
+        @info "SlakKosec" n = length(volume(cloud)) closest
+        @test closest > h * (1 - 1.0e-6)
+        # Random packing at separation h holds about half a point per h³.
+        @test 300 < length(volume(cloud)) < 700
+        @test all(p -> all(0 .< p .< 1), x[(length(WhatsThePoint.boundary(cloud)) + 1):end])
+    end
+end
+
+@testitem "max_points caps SlakKosec and says so" setup = [TestData, CommonImports] begin
     bnd = PointBoundary(TestData.BOX_PATH, u"m")
     octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)
-    spacing = _relative_spacing(bnd)
+    spacing = _relative_spacing(bnd; divisor = 12)
 
-    cloud = discretize(bnd, spacing; alg = SlakKosec(octree), max_points = 20)
-    @test length(volume(cloud)) == 20  # Should hit cap
+    cloud = @test_logs (:warn, r"max_points") match_mode = :any discretize(
+        bnd, spacing; alg = SlakKosec(octree), max_points = 20,
+    )
+    @test length(volume(cloud)) == 20
+    @test_throws ArgumentError discretize(bnd, spacing; alg = SlakKosec(octree), max_points = 0)
+end
+
+@testitem "discretize throws rather than return an empty volume" setup = [CommonImports, OctreeTestData] begin
+    mesh = OctreeTestData.unit_cube_mesh()
+    @test_throws ArgumentError discretize(
+        PointBoundary(mesh, 0.1m), 3.0m; alg = SlakKosec(TriangleOctree(mesh))
+    )
 end
 
 @testitem "discretize accepts bare Unitful.Length" setup = [TestData, CommonImports] begin
@@ -139,12 +168,12 @@ end
 
     # An Orthtree built from 2D boundary loops cannot fill a 3D boundary
     square = Point.([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
-    alg2d = Orthtree(PointBoundary(square); spacing = ConstantSpacing(0.2m))
+    alg2d = Orthtree(PointBoundary(square))
     @test_throws ArgumentError discretize(bnd, spacing; alg = alg2d)
 end
 
 @testitem "SlakKosec with BoundaryLayerSpacing" setup = [TestData, CommonImports] begin
-    # Test SlakKosec with variable spacing (exercises calculate_ninit for VariableSpacing)
+    # Test SlakKosec with variable spacing
     bnd = PointBoundary(TestData.BOX_PATH, u"m")
     spacing = BoundaryLayerSpacing(
         WhatsThePoint.points(bnd);
@@ -154,24 +183,6 @@ end
     )
 
     octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)
-    cloud = discretize(bnd, spacing; alg = SlakKosec(octree), max_points = 30)
-    @test cloud isa PointCloud
-    @test length(volume(cloud)) > 0
-    @test length(volume(cloud)) <= 30
-end
-
-@testitem "SlakKosec with variable spacing exercises calculate_ninit" setup = [TestData, CommonImports] begin
-    # Test SlakKosec with variable spacing to exercise calculate_ninit(::VariableSpacing)
-    bnd = PointBoundary(TestData.BOX_PATH, u"m")
-    octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)
-    spacing = BoundaryLayerSpacing(
-        WhatsThePoint.points(bnd);
-        at_wall = 0.8m,
-        bulk = 4.0m,
-        layer_thickness = 2.0m
-    )
-
-    # This exercises calculate_ninit(cloud::PointCloud{𝔼{3}}, s::VariableSpacing)
     cloud = discretize(bnd, spacing; alg = SlakKosec(octree), max_points = 30)
     @test cloud isa PointCloud
     @test length(volume(cloud)) > 0

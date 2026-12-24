@@ -244,7 +244,7 @@ function _compute_bbox_raw_2d(vertices::Vector{SVector{2, T}}) where {T}
         min_x = min(min_x, v[1]); max_x = max(max_x, v[1])
         min_y = min(min_y, v[2]); max_y = max(max_y, v[2])
     end
-    eps_val = max(eps(T) * 100, T(_DEGENERATE_EPS))
+    eps_val = _flat_axis_padding(max_x - min_x, max_y - min_y)
     min_x == max_x && (min_x -= eps_val; max_x += eps_val)
     min_y == max_y && (min_y -= eps_val; max_y += eps_val)
     return SVector{2, T}(min_x, min_y), SVector{2, T}(max_x, max_y)
@@ -289,7 +289,7 @@ function segment_box_intersection(
     t0, t1 = zero(T), one(T)
     d = b - a
     @inbounds for i in 1:2
-        if abs(d[i]) < eps(T)
+        if iszero(d[i])
             (a[i] < bbox_min[i] || a[i] > bbox_max[i]) && return false
         else
             inv_d = inv(d[i])

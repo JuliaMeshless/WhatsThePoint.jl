@@ -1,7 +1,6 @@
 # Graded Poisson-disk sampling of a triangle-mesh surface.
 #
-# Counterpart of the volume `:bridson` placement (src/discretization/algorithms/
-# octree.jl, whose `_BridsonGrid` machinery this reuses): dart throwing on the
+# Counterpart of the volume sampler (src/discretization/algorithms/bridson.jl, whose `_BridsonGrid` machinery this reuses): dart throwing on the
 # continuous surface — area-weighted triangle pick, uniform sample within the
 # triangle — accepted under the global criterion `‖xᵢ−xⱼ‖ ≥ min(rᵢ, rⱼ)` with
 # `r = factor·h(x)`. Sampling the continuous surface (rather than thinning the
@@ -65,7 +64,6 @@ function sample_surface(
     cum_areas = cumsum(tri_areas)
     total_area = cum_areas[end]
     total_area > 0 || throw(ArgumentError("mesh has zero surface area"))
-    r_min = max(r_min, sqrt(eps(T)))
 
     grid = _BridsonGrid(gmin, gmax, r_min)
     pts = SVector{3, T}[]

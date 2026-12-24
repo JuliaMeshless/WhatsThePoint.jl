@@ -18,29 +18,28 @@ function _discretize_volume(
     h = uconvert(Unitful.unit(lentype(C)), spacing())
     ninit = calculate_ninit(cloud, spacing)
     bbox = boundingbox(cloud)
-    xmin, ymin, _ = to(bbox.min)
-    xmax, ymax, _ = to(bbox.max)
+    xmin, ymin, _ = to(minimum(bbox))
+    xmax, ymax, _ = to(maximum(bbox))
     dx = (xmax - xmin) / (ninit[1] - 1)
     dy = (ymax - ymin) / (ninit[2] - 1)
 
     S = Meshes.Shadow(:xy)
-    pdp_grid = CartesianGrid(S(bbox.min), S(bbox.max), (dx, dy))
+    pdp_grid = CartesianGrid(S(minimum(bbox)), S(maximum(bbox)), (dx, dy))
     pdp = Meshes.vertices(pdp_grid)
     T = CoordRefSystems.mactype(C)
-    heights = rand(T, length(pdp)) * h * 0.01 .+ coords(bbox.min).z
+    heights = rand(T, length(pdp)) * h * 0.01 .+ coords(minimum(bbox)).z
     _, current_id = findmin(heights)
     p = pdp[current_id]
-    new_points = Vector{Point{𝔼{3}, C}}(undef, max_points)
+    new_points = Point{𝔼{3}, C}[]
 
-    dotnr = 1
     c = coords(p)
-    new_points[dotnr] = Point(c.x, c.y, heights[current_id])
+    push!(new_points, Point(c.x, c.y, heights[current_id]))
     r = h * 0.99
     search_method = BallSearch(pdp, MetricBall(r))
 
     prog = ProgressUnknown(; desc = "generating nodes", spinner = true)
-    while coords(new_points[dotnr]).z < coords(bbox.max).z
-        if dotnr > (max_points - 1)
+    while coords(last(new_points)).z < coords(maximum(bbox)).z
+        if length(new_points) >= max_points
             @warn "discretization stopping early, reached max points ($max_points)"
             break
         end
@@ -57,11 +56,9 @@ function _discretize_volume(
         _, current_id = findmin(heights)
 
         p = pdp[current_id]
-        dotnr += 1
         c = coords(p)
-        new_points[dotnr] = Point(c.x, c.y, heights[current_id])
+        push!(new_points, Point(c.x, c.y, heights[current_id]))
     end
-    resize!(new_points, dotnr)
     new_points = new_points[isinside(new_points, cloud)]
     ProgressMeter.finish!(prog)
 

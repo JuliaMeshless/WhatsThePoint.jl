@@ -508,9 +508,8 @@ const LEAF_EXTERIOR::Int8 = 0
 const LEAF_BOUNDARY::Int8 = 1
 const LEAF_INTERIOR::Int8 = 2
 
-const _CLASSIFICATION_INSET = 1.0e-9
-const _CLASSIFY_TOLERANCE_REL = 1.0e-6
-const _CLASSIFY_TOLERANCE_ABS = 1.0e-8
+# Distance to the surface, relative to the box size, below which a sample counts as on it.
+const _CLASSIFY_TOLERANCE = 1.0e-6
 
 """
     _leaf_class_from_signed_distance(sd, tol) -> Int8
@@ -523,7 +522,7 @@ const _CLASSIFY_TOLERANCE_ABS = 1.0e-8
 end
 
 """
-    classify_leaves!(tree, geometry_query; tolerance_relative, tolerance_absolute) -> Vector{Int8}
+    classify_leaves!(tree, geometry_query; tolerance) -> Vector{Int8}
 
 Conservative `(2^N + 1)`-point classification (center + corners) per leaf, using
 `geometry_query(point::SVector{N,T}, tol::T) -> Int8`.
@@ -531,8 +530,7 @@ Conservative `(2^N + 1)`-point classification (center + corners) per leaf, using
 function classify_leaves!(
         t::SpatialTree{N, E, T},
         geometry_query::Function;
-        tolerance_relative::Real = _CLASSIFY_TOLERANCE_REL,
-        tolerance_absolute::Real = _CLASSIFY_TOLERANCE_ABS,
+        tolerance::Real = _CLASSIFY_TOLERANCE,
     ) where {N, E, T <: Real}
     n_boxes = t.num_boxes[]
     classification = fill(LEAF_UNKNOWN, n_boxes)
@@ -540,7 +538,7 @@ function classify_leaves!(
 
     classes = tmap(leaves) do leaf_idx
         _classify_leaf_conservative(
-            t, leaf_idx, geometry_query, T(tolerance_relative), T(tolerance_absolute)
+            t, leaf_idx, geometry_query, T(tolerance)
         )
     end
     for (i, leaf_idx) in enumerate(leaves)
@@ -579,18 +577,16 @@ function _force_occupied_boundary!(classification, t::SpatialTree)
 end
 
 """
-    _classify_leaf_conservative(tree, leaf_idx, geometry_query, tol_rel, tol_abs) -> Int8
+    _classify_leaf_conservative(tree, leaf_idx, geometry_query, tolerance) -> Int8
 """
 function _classify_leaf_conservative(
         t::SpatialTree{N, E, T},
         leaf_idx::Int,
         geometry_query::Function,
-        tol_rel::T,
-        tol_abs::T,
+        tolerance::T,
     ) where {N, E, T <: Real}
     bbox_min, bbox_max = box_bounds(t, leaf_idx)
-    h = box_size(t, leaf_idx)
-    tol = max(tol_abs, h * tol_rel)
+    tol = box_size(t, leaf_idx) * tolerance
 
     center = box_center(t, leaf_idx)
     corners = _box_corners(bbox_min, bbox_max)

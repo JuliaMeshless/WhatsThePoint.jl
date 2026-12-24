@@ -19,22 +19,21 @@ function _discretize_volume(
     max_points = @something(max_points, 10_000_000)
     ninit = calculate_ninit(cloud, spacing)
     bbox = boundingbox(cloud)
-    xmin, _ = to(bbox.min)
-    xmax, _ = to(bbox.max)
+    xmin, ymin = to(minimum(bbox))
+    xmax, ymax = to(maximum(bbox))
     dx = (xmax - xmin) / (ninit - 1)
     b = boundary(cloud)
     r = uconvert(Unitful.unit(lentype(C)), spacing())
 
     x = xmin:dx:xmax
 
-    heights = rand(length(x)) * r * 0.01 .+ bbox.min.coords.y
+    heights = rand(CoordRefSystems.mactype(C), length(x)) * r / 100 .+ ymin
     pdp = Point.(x, heights)
     _, current_id = findmin(heights)
     p = pdp[current_id]
-    new_points = Vector{Point{𝔼{2}, C}}(undef, max_points)
+    new_points = Point{𝔼{2}, C}[]
 
-    dotnr = 1
-    new_points[dotnr] = Point(p.coords.x, heights[current_id])
+    push!(new_points, Point(coords(p).x, heights[current_id]))
 
     # Build BallTree using NearestNeighbors.jl
     pdp_matrix = reduce(hcat, [SVector(ustrip.(to(pt))...) for pt in pdp])
@@ -42,7 +41,7 @@ function _discretize_volume(
     r_val = ustrip(r)
 
     prog = ProgressUnknown(; desc = "generating nodes", spinner = true)
-    while new_points[dotnr].coords.y < bbox.max.coords.y && dotnr < max_points
+    while coords(last(new_points)).y < ymax && length(new_points) < max_points
         ProgressMeter.next!(prog; spinner = spinner_icons)
 
         p_vec = SVector(ustrip.(to(p))...)
@@ -57,15 +56,13 @@ function _discretize_volume(
         _, current_id = findmin(heights)
 
         p = pdp[current_id]
-        dotnr += 1
-        new_points[dotnr] = Point(p.coords.x, heights[current_id])
+        push!(new_points, Point(coords(p).x, heights[current_id]))
     end
 
-    if dotnr == max_points && new_points[dotnr].coords.y < bbox.max.coords.y
+    if length(new_points) >= max_points && coords(last(new_points)).y < ymax
         @warn "discretization stopping early, reached max points ($max_points)"
     end
 
-    resize!(new_points, dotnr)
     new_points = new_points[isinside(new_points, cloud)]
     ProgressMeter.finish!(prog)
 

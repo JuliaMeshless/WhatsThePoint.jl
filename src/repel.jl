@@ -182,6 +182,13 @@ function repel(
     isnothing(convergence) || append!(convergence, conv)
 
     keep = cull_ratio > 0 ? _cull(p, spacing, cull_ratio) : trues(npoints)
+    # The wall rule sends an escaping point back to where it was, so only points
+    # that started outside can still be there.
+    outside = .!is_bnd .& .!isinside(p, octree)
+    if any(outside)
+        @warn "Dropped $(count(outside)) volume point(s) that lay outside the mesh from the start"
+        keep .&= .!outside
+    end
     return _reconstruct_cloud(cloud, p, tri_indices, is_bnd, n_boundary, octree, spacing, keep)
 end
 
@@ -309,7 +316,11 @@ function _relax!(
                     p, pair, kick_state, kick_after, spacings, n_fixed,
                     n_protected, len_unit,
                 )
-                kicked && @debug "Kicked frozen pair at iteration $i"
+                if kicked != 0
+                    # A kick is a move like any other and must respect the wall.
+                    p[kicked] = constrain(kicked, p_old[kicked], p[kicked])
+                    @debug "Kicked frozen pair at iteration $i"
+                end
             end
         end
         if (stall_after > 0 || cv_target > 0) && n_move > 0
@@ -407,7 +418,7 @@ end
 
 """
     _maybe_kick!(p, pair, state, kick_after, spacings, n_fixed, n_protected, len_unit)
-        -> (state, kicked)
+        -> (state, index of the kicked point in `p`, or 0)
 
 Kick one point of the closest pair by `0.1·s` in a random direction once the
 pair has stayed frozen (same indices and `r/s`) for `kick_after` consecutive
@@ -424,7 +435,7 @@ function _maybe_kick!(
         abs(pair.r_over_s - state.rs) < 1.0e-8
     count = frozen ? state.count + 1 : 1
     if count < kick_after
-        return (; pair = (pair.idx_a, pair.idx_b), rs = pair.r_over_s, count), false
+        return (; pair = (pair.idx_a, pair.idx_b), rs = pair.r_over_s, count), 0
     end
 
     a, b = pair.idx_a, pair.idx_b
@@ -432,7 +443,7 @@ function _maybe_kick!(
     s = spacings[target]
     d = randn(typeof(_raw_point(p[target - n_fixed], len_unit)))
     p[target - n_fixed] += Vec((s / 10) * (d / norm(d)) * len_unit)
-    return (; pair = (a, b), rs = pair.r_over_s, count = 0), true
+    return (; pair = (a, b), rs = pair.r_over_s, count = 0), target - n_fixed
 end
 
 # ======================================================================

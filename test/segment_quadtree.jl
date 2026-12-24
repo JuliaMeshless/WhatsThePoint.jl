@@ -55,7 +55,7 @@ end
     bnd = PointBoundary(LittleDict(:outer => outer_surf, :hole => hole_surf))
 
     spacing = ConstantSpacing(0.15m)
-    alg = Orthtree(bnd; spacing)
+    alg = Orthtree(bnd)
     cloud = discretize(bnd, spacing; alg)
     vol = WhatsThePoint.volume(cloud)
     @test length(vol) > 100
@@ -192,7 +192,7 @@ end
     bnd = PointBoundary(pts)
     spacing = ConstantSpacing(0.08m)
 
-    alg = Orthtree(bnd; spacing)
+    alg = Orthtree(bnd)
     cloud = discretize(bnd, spacing; alg)
 
     vol = WhatsThePoint.volume(cloud)
@@ -218,7 +218,7 @@ end
     pts = Point.([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
     bnd = PointBoundary(pts)
     spacing = ConstantSpacing(0.05m)
-    alg = Orthtree(bnd; spacing)
+    alg = Orthtree(bnd)
     cloud = @test_logs (:warn, r"truncated") match_mode = :any discretize(
         bnd, spacing; alg, max_points = 20,
     )
@@ -243,14 +243,11 @@ end
     bnd = PointBoundary(pts)
     spacing = ConstantSpacing(1.0u"mm")
 
-    for placement in (:bridson, :random)
-        alg = Orthtree(bnd; spacing, placement)
-        cloud = discretize(bnd, spacing; alg, max_points = 60)
-        vol = volume(cloud)
-        @test length(vol) > 0
-        @test all(Unitful.unit(to(p)[1]) == u"mm" for p in vol)
-        @test all(p -> isinside(p, alg.geometry), vol)
-    end
+    alg = Orthtree(bnd)
+    vol = volume(discretize(bnd, spacing; alg, max_points = 60))
+    @test length(vol) > 0
+    @test all(Unitful.unit(to(p)[1]) == u"mm" for p in vol)
+    @test all(p -> isinside(p, alg.geometry), vol)
 end
 
 @testitem "2D discretize defaults to Orthtree" setup = [CommonImports] begin
@@ -298,7 +295,7 @@ end
     # An Orthtree built from 3D geometry cannot fill a 2D boundary: instructive
     # ArgumentError, not a raw MethodError out of _discretize_volume.
     mesh = import_mesh(TestData.BOX_PATH, m)
-    @test_throws ArgumentError discretize(bnd, spacing; alg = Orthtree(mesh; spacing))
+    @test_throws ArgumentError discretize(bnd, spacing; alg = Orthtree(mesh))
 
     # FornbergFlyer has only a ConstantSpacing method
     graded = BoundaryLayerSpacing(
@@ -307,20 +304,17 @@ end
     @test_throws ArgumentError discretize(bnd, graded; alg = FornbergFlyer())
 end
 
-@testitem "Orthtree 2D per-leaf placements" setup = [CommonImports] begin
-    using Random
-    Random.seed!(3)
-    pts = Point.([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
-    bnd = PointBoundary(pts)
-    spacing = ConstantSpacing(0.1m)
-
-    for placement in (:random, :jittered, :lattice)
-        alg = Orthtree(bnd; spacing, placement)
-        cloud = discretize(bnd, spacing; alg, max_points = 60)
-        vol = WhatsThePoint.volume(cloud)
-        @test length(vol) > 0
-        @test length(vol) <= 60
-        sq = alg.geometry
-        @test all(isinside(p, sq) for p in vol)
+@testitem "2D fill leaves small holes empty" setup = [CommonImports] begin
+    # The hole fits between the corners and center of a node-tree leaf.
+    side(a, b) = [Point((a .+ t .* (b .- a))...) for t in range(0, 1; length = 21)[1:20]]
+    c = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
+    square = reduce(vcat, [side(c[i], c[mod1(i + 1, 4)]) for i in 1:4])
+    r = 0.04
+    for x in (0.5, 0.5 + 0.1275 / 2, 0.3725), seed in 1:10
+        hole = [Point(x + r * cos(t), 0.5 + r * sin(t)) for t in range(0, 2π; length = 25)[1:24]]
+        bnd = PointBoundary(LittleDict(:outer => PointSurface(square), :hole => PointSurface(hole)))
+        Random.seed!(seed)
+        pts = points(volume(discretize(bnd, 0.1m)))
+        @test all(p -> norm(to(p) - to(Point(x, 0.5))) > 0.99 * r * cos(π / 24) * m, pts)
     end
 end

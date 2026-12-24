@@ -30,7 +30,7 @@ quadtree = SegmentQuadtree(bnd)   # each surface of the PointBoundary is one clo
 isinside(point, quadtree)
 ```
 
-This is the same geometry index the 2D `Orthtree` discretization algorithm builds internally (`Orthtree(bnd; spacing)`).
+This is the same geometry index the 2D `Orthtree` discretization algorithm builds internally (`Orthtree(bnd)`).
 
 ## 3D: Green's Function
 

@@ -47,14 +47,15 @@ spacing = BoundaryLayerSpacing(
     WhatsThePoint.points(bnd);
     at_wall = H_WALL * m, bulk = H_BULK * m, layer_thickness = LAYER * m,
 )
-alg = Orthtree(bnd; spacing)
+alg = Orthtree(bnd)
 cloud = discretize(bnd, spacing; alg)
 
 # ---- gather what the figures need ----
 # The stages figure peeks at two internals (the node quadtree and its leaf
 # classification) purely for visualization; nothing below feeds back into the
 # generated cloud.
-node_tree = WhatsThePoint.build_node_octree(alg.geometry, spacing, alg.alpha, alg.node_min_ratio)
+node_min_ratio = H_WALL / alg.alpha / maximum(-(reverse(WhatsThePoint.domain_bounds(alg.geometry))...))
+node_tree = WhatsThePoint.build_node_octree(alg.geometry, spacing, alg.alpha, node_min_ratio)
 classification = WhatsThePoint.classify_node_octree(node_tree, alg.geometry)
 leaves = WhatsThePoint.all_leaves(node_tree)
 

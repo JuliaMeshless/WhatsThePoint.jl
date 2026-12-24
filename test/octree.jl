@@ -75,11 +75,9 @@ end
     bnd = PointBoundary(mesh)
     spacing = ConstantSpacing(0.5m)
 
-    alg = Orthtree(mesh; spacing)
+    alg = Orthtree(mesh)
     cloud = discretize(bnd, spacing; alg, max_points = 500)
 
-    # Every volume point must pass the geometry check, not just the
-    # near-surface candidates that happened to be filtered.
     octree = alg.geometry
     for pt in WhatsThePoint.volume(cloud)
         c = to(pt)
@@ -87,29 +85,11 @@ end
         @test isinside(sv, octree) == true
     end
 
-    # Deficit filling must actually close the deficit when the interior is
-    # reachable (a 20×7×3 box is well inside the octree resolution here).
-    @test length(WhatsThePoint.volume(cloud)) >= 450
+    # The box holds far more than the cap at this spacing.
+    @test length(WhatsThePoint.volume(cloud)) == 500
 end
 
-@testitem "Orthtree with placement strategies" setup = [CommonImports, OctreeTestData] begin
-    using Random
-    Random.seed!(456)
-
-    mesh = OctreeTestData.unit_cube_mesh()
-    bnd = PointBoundary(mesh)
-
-    for placement in (:random, :jittered, :lattice)
-        alg = Orthtree(mesh; placement)
-        cloud = discretize(bnd, ConstantSpacing(1m); alg, max_points = 50)
-
-        @test cloud isa PointCloud
-        @test length(WhatsThePoint.volume(cloud)) > 0
-        @test length(WhatsThePoint.volume(cloud)) <= 50
-    end
-end
-
-@testitem "Orthtree :bridson placement enforces global separation" setup = [
+@testitem "Orthtree enforces global separation" setup = [
     CommonImports, OctreeTestData,
 ] begin
     using Random
@@ -121,7 +101,7 @@ end
     mesh = OctreeTestData.unit_cube_mesh()
     bnd = PointBoundary(mesh)
     spacing = ConstantSpacing(0.15m)
-    alg = Orthtree(mesh; spacing, alpha = 1.0, placement = :bridson)
+    alg = Orthtree(mesh; alpha = 1.0)
     cloud = discretize(bnd, spacing; alg, max_points = 2000)
 
     vol = points(WhatsThePoint.volume(cloud))
@@ -140,39 +120,7 @@ end
     @test min_sep >= 0.75 * 0.15 - 1.0e-9
 end
 
-@testitem "Orthtree auto-estimates max_points when unset" setup = [
-    CommonImports, OctreeTestData,
-] begin
-    using Random
-    Random.seed!(2718)
-
-    mesh = OctreeTestData.unit_cube_mesh()
-    spacing = ConstantSpacing(0.15m)
-    bnd = PointBoundary(mesh, spacing)
-    alg = Orthtree(mesh; spacing, alpha = 1.0, placement = :bridson)
-
-    # max_points unset → the Orthtree algorithm estimates the cap from the
-    # spacing integral instead of erroring on `nothing` (regression: the
-    # default path was previously unreachable and crashed with a MethodError).
-    cloud = discretize(bnd, spacing; alg)
-    vol = points(WhatsThePoint.volume(cloud))
-
-    # A saturated Poisson-disk front fills ≈ 0.39× the spacing integral —
-    # a healthy, non-empty fill that does not depend on a hand-set cap.
-    @test length(vol) > 20
-
-    # The estimator returns a positive Int, and its 1.1× pad keeps the cap
-    # above the saturated count (so the front saturates, not truncates).
-    node_tree = WhatsThePoint.build_node_octree(
-        alg.geometry, spacing, alg.alpha, alg.node_min_ratio,
-    )
-    classification = WhatsThePoint.classify_node_octree(node_tree, alg.geometry)
-    est = WhatsThePoint._estimate_volume_points(node_tree, classification, spacing)
-    @test est isa Int
-    @test est > length(vol)
-end
-
-@testitem "Orthtree :bridson placement with graded spacing" setup = [
+@testitem "Orthtree with graded spacing" setup = [
     CommonImports, OctreeTestData,
 ] begin
     using Random
@@ -186,7 +134,7 @@ end
     spacing = BoundaryLayerSpacing(
         points(bnd); at_wall = 0.1m, bulk = 0.25m, layer_thickness = 0.2m,
     )
-    alg = Orthtree(mesh; spacing, alpha = 1.0, placement = :bridson, bridson_factor = 1.0)
+    alg = Orthtree(mesh; alpha = 1.0, bridson_factor = 1.0)
     cloud = discretize(bnd, spacing; alg, max_points = 2000)
 
     vol = points(WhatsThePoint.volume(cloud))
@@ -212,7 +160,7 @@ end
     mesh = OctreeTestData.unit_cube_mesh()
     bnd = PointBoundary(mesh)
     spacing = ConstantSpacing(0.15m)
-    alg = Orthtree(mesh; spacing, alpha = 1.0, placement = :bridson)
+    alg = Orthtree(mesh; alpha = 1.0)
 
     # A tiny max_points forces truncation: the front has room to grow but is
     # capped early. The truncation probe should find acceptable candidates and
@@ -221,18 +169,6 @@ end
         bnd, spacing; alg, max_points = 5,
     )
     @test length(WhatsThePoint.volume(cloud)) == 5
-end
-
-@testitem "Orthtree invalid placement throws" setup = [CommonImports, OctreeTestData] begin
-    mesh = OctreeTestData.unit_cube_mesh()
-
-    @test_throws ArgumentError Orthtree(mesh; placement = :invalid)
-end
-
-@testitem "Orthtree invalid oversampling throws" setup = [CommonImports, OctreeTestData] begin
-    mesh = OctreeTestData.unit_cube_mesh()
-
-    @test_throws ArgumentError Orthtree(mesh; boundary_oversampling = -1.0)
 end
 
 @testitem "Orthtree invalid max_growth throws" setup = [CommonImports, OctreeTestData] begin
@@ -271,8 +207,8 @@ end
     )
     bnd = PointBoundary(mesh, spacing)
 
-    alg_raw = Orthtree(mesh; spacing, alpha = 1.0, placement = :bridson)
-    alg_lim = Orthtree(mesh; spacing, alpha = 1.0, placement = :bridson, max_growth = 0.15)
+    alg_raw = Orthtree(mesh; alpha = 1.0)
+    alg_lim = Orthtree(mesh; alpha = 1.0, max_growth = 0.15)
 
     cloud_raw = discretize(bnd, spacing; alg = alg_raw)
     cloud_lim = discretize(bnd, spacing; alg = alg_lim)
@@ -355,11 +291,10 @@ end
         bulk = 3.0m,
         layer_thickness = 1.5m
     )
-    alg = Orthtree(mesh; spacing, alpha = 1.5)
+    alg = Orthtree(mesh; alpha = 1.5)
     cloud = discretize(bnd, spacing; alg, max_points = 50)
     @test cloud isa PointCloud
     @test length(WhatsThePoint.volume(cloud)) > 0
-    @test alg.node_min_ratio < 1.0
 
     # Test construction from an imported mesh
     alg2 = Orthtree(import_mesh(TestData.BOX_PATH, u"m"))
@@ -388,7 +323,6 @@ end
     # whole pipeline stays Float32 — no silent promotion to Float64.
     alg32 = Orthtree(mesh_f32)
     @test alg32.alpha isa Float32
-    @test alg32.boundary_oversampling isa Float32
     @test alg32.bridson_factor isa Float32
     @test alg32.max_growth isa Float32
     @test eltype(alg32.geometry.index.bbox_min) === Float32
@@ -414,4 +348,32 @@ end
     octree = TriangleOctree(import_mesh(TestData.BOX_PATH, u"m"); classify_leaves = true)
     cloud_sk = discretize(bnd, ConstantSpacing(3.0f0m); alg = SlakKosec(octree), max_points = 20)
     @test cloud_sk isa PointCloud
+end
+
+@testitem "Orthtree fills a thin boundary layer completely" setup = [CommonImports, OctreeTestData] begin
+    # The layer is much thinner than a leaf, so leaf centers see only the bulk spacing.
+    mesh = OctreeTestData.unit_cube_mesh()
+    spacing = BoundaryLayerSpacing(
+        PointBoundary(mesh, 0.05m); at_wall = 0.04m, bulk = 0.2m, layer_thickness = 0.1m,
+    )
+    bnd = PointBoundary(mesh, spacing)
+    count_points(; max_points = nothing, kwargs...) = begin
+        Random.seed!(1)
+        length(volume(discretize(bnd, spacing; alg = Orthtree(mesh; kwargs...), max_points)))
+    end
+    # Without a cap the front runs to saturation.
+    n = count_points()
+    @test n == count_points(max_points = 1_000_000)
+    # Limiting the gradient can only make the spacing finer.
+    @test count_points(max_growth = 0.2) > n
+end
+
+@testitem "Orthtree resolves a spacing that declares no minimum" setup = [CommonImports, OctreeTestData] begin
+    mesh = OctreeTestData.unit_cube_mesh()
+    bnd = PointBoundary(mesh, 0.1m)
+    Random.seed!(1)
+    known = length(volume(discretize(bnd, 0.1m; alg = Orthtree(mesh))))
+    Random.seed!(1)
+    unknown = length(volume(discretize(bnd, p -> 0.1m; alg = Orthtree(mesh))))
+    @test known == unknown
 end
