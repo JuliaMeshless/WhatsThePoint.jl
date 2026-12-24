@@ -168,15 +168,15 @@ end
 """
     SegmentQuadtree(bnd::PointBoundary{𝔼{2}}; kwargs...)
 
-Build the 2D geometry index from a `PointBoundary`: each surface is taken as
-one closed loop of points ordered around the loop (any orientation). Multiple
-surfaces describe multiply-connected domains — outer boundary plus holes,
+Build the 2D geometry index from a `PointBoundary`: each surface is one closed
+loop of points ordered around the loop (any orientation), or an open piece of
+one, in which case the pieces are joined end to end. Multiple loops describe multiply-connected domains — outer boundary plus holes,
 resolved automatically by nesting parity.
 """
 function SegmentQuadtree(bnd::PointBoundary{𝔼{2}, C}; kwargs...) where {C}
     T = CoordRefSystems.mactype(C)
     lu = Unitful.unit(lentype(C))
-    loops = [[_extract_vertex(T, p, lu) for p in points(surf)] for surf in surfaces(bnd)]
+    loops = [[_extract_vertex(T, p, lu) for p in loop] for loop in _closed_loops(bnd)]
     return SegmentQuadtree(loops; len_unit = lu, kwargs...)
 end
 

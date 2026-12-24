@@ -112,8 +112,5 @@ prescribed `spacing` (see [`sample_surface`](@ref) for the keywords), instead
 of taking the tessellation's face centers as `PointBoundary(mesh)` does.
 """
 function PointBoundary(mesh::SimpleMesh{𝔼{3}}, spacing::SpacingLike; kwargs...)
-    surf = sample_surface(mesh, spacing; kwargs...)
-    M = manifold(surf)
-    C = crs(surf)
-    return PointBoundary(LittleDict{Symbol, PointSurface{M, C}}(:surface1 => surf))
+    return _single_surface_boundary(sample_surface(mesh, spacing; kwargs...))
 end

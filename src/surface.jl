@@ -68,21 +68,21 @@ _get_underlying_vector(pts::SubDomain) = pts.domain[pts.inds]
 _get_underlying_vector(pts::AbstractVector) = pts
 
 function PointSurface(points::AbstractVector, normals; topology = NoTopology())
-    T = CoordRefSystems.mactype(crs(first(points)))
-    # TODO estimate areas
-    areas = zeros(T, length(points))
-    return PointSurface(points, normals, areas; topology = topology)
+    return PointSurface(points, normals, _estimate_areas(points); topology = topology)
 end
 
+"""
+    PointSurface(points; k = 5)
+
+Surface from bare points: normals are estimated from the `k` nearest points and oriented
+outward, and areas are estimated from the local point density.
+"""
 function PointSurface(points::AbstractVector; k::Int = 5, topology = NoTopology())
-    normals = compute_normals(points; k = k)
-    T = CoordRefSystems.mactype(crs(first(points)))
-    # TODO estimate areas
-    areas = zeros(T, length(normals))
-    surf = PointSurface(points, normals, areas; topology = topology)
-    orient_normals!(surf; k = k)
-    return surf
+    normals = orient_normals!(compute_normals(points; k), points; k)
+    return PointSurface(points, normals; topology)
 end
+
+PointSurface(filepath::AbstractString) = _throw_missing_unit("PointSurface", filepath)
 
 function PointSurface(filepath::AbstractString, unit::Unitful.Units; topology = NoTopology())
     points, normals, areas, _ = import_surface(filepath, unit)

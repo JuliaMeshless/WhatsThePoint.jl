@@ -56,6 +56,12 @@ const SpacingLike = Union{AbstractSpacing, Unitful.Length, Function}
 _as_spacing(s::AbstractSpacing) = s
 _as_spacing(h::Unitful.Length) = ConstantSpacing(h)
 _as_spacing(f::Function) = _FunctionSpacing(f)
+_as_spacing(x) = throw(
+    ArgumentError(
+        "expected a length with units such as 0.1u\"m\", an AbstractSpacing, or a function of " *
+            "position returning a length; got $(repr(x))"
+    )
+)
 
 # ----------------------------------------------------------------------------
 # Unit-stripped evaluation

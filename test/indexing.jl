@@ -78,3 +78,12 @@ end
         @test local_idx == i
     end
 end
+
+@testitem "index conversion rejects what it cannot name" setup = [CommonImports] begin
+    using WhatsThePoint: global_to_local
+    cloud = PointCloud(PointBoundary(rand(Point, 10)))
+    @test_throws BoundsError global_to_local(cloud, 0)
+    @test_throws BoundsError global_to_local(cloud, 11)
+    # `:volume` is how interior points are reported.
+    @test_throws ArgumentError WhatsThePoint.boundary(cloud)[:volume] = PointSurface(rand(Point, 10))
+end

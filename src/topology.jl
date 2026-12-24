@@ -34,7 +34,7 @@ Radius-based topology where neighbors are all points within a given radius.
 
 # Fields
 - `neighbors::S` - neighbor indices storage
-- `radius::R` - search radius (scalar or function of position)
+- `radius::R` - search radius: a length, an `AbstractSpacing`, or a function of position
 """
 mutable struct RadiusTopology{S, R} <: AbstractTopology{S}
     neighbors::S
@@ -72,32 +72,27 @@ Base.isvalid(::NoTopology) = true
 # Build functions for creating topology from points
 
 """
-    _build_knn_neighbors(points, k::Int) -> Vector{Vector{Int}}
+    _build_knn_neighbors(points, k) -> Vector{Vector{Int}}
 
-Build k-nearest neighbor adjacency list from points.
+The `k` nearest neighbors of each point, nearest first, the point itself excluded.
 """
-function _build_knn_neighbors(points, k::Int)
-    method = KNearestSearch(points, k + 1)  # +1 because point is its own nearest neighbor
-    all_neighbors = search.(points, Ref(method))
-    # Remove self from neighbors (first element)
-    return [n[2:end] for n in all_neighbors]
-end
+_build_knn_neighbors(points, k::Integer) = first(_knn(points, k))
 
 """
     _build_radius_neighbors(points, radius) -> Vector{Vector{Int}}
 
-Build radius-based adjacency list from points.
+Neighbors within `radius` of each point, the point itself excluded. `radius` is a length, an
+`AbstractSpacing`, or a function of position returning a length.
 """
 function _build_radius_neighbors(points, radius)
-    r = _get_radius(radius, points)
-    method = BallSearch(points, MetricBall(r))
-    all_neighbors = search.(points, Ref(method))
-    # Remove self from neighbors
-    return [filter(!=(i), n) for (i, n) in enumerate(all_neighbors)]
+    len_unit = _len_unit(points)
+    r = _as_spacing(radius)
+    x = _coordinates(points)
+    tree = KDTree(x)
+    return tmap(eachindex(points, x)) do i
+        filter!(!=(i), inrange(tree, x[i], ustrip(len_unit, r(points[i]))))
+    end
 end
-
-_get_radius(r::Number, ::Any) = r
-_get_radius(f::Function, points) = f(points)
 
 # In-place rebuild functions
 

@@ -35,24 +35,13 @@ end
     import_surface(filepath, unit::Unitful.Units)
 
 Load a surface mesh from a file (STL, OBJ, or any format supported by GeoIO.jl). Returns a
-tuple of `(points, normals, areas, mesh)` where points are face centers. Coordinates are
-reinterpreted in `unit` (see [`import_mesh`](@ref)); areas therefore carry `unit^2`.
+tuple of `(points, normals, areas, mesh)` where points are face centers and normals follow the
+faces' winding. Coordinates are reinterpreted in `unit` (see [`import_mesh`](@ref)); areas
+therefore carry `unit^2`.
 """
 function import_surface(filepath::AbstractString, unit::Unitful.Units)
-    geo = GeoIO.load(filepath)
-    geo.geometry isa SimpleMesh ||
-        throw(ArgumentError("$filepath did not load as a SimpleMesh, got $(nameof(typeof(geo.geometry)))"))
-    mesh = _reinterpret_unit(geo.geometry, unit)
-    points = map(centroid, elements(mesh))
-    n = if hasproperty(geo, :normal)
-        geo.normal
-    else
-        @info "No normals found in file, computing via PCA"
-        compute_normals(points)
-    end
-    normals = map(x -> ustrip.(x / norm(x)), n)
-    area = map(Meshes.area, elements(mesh))
-    return points, normals, area, mesh
+    mesh = import_mesh(filepath, unit)
+    return (_face_samples(mesh)..., mesh)
 end
 
 """

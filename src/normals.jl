@@ -1,161 +1,163 @@
 """
-    compute_normals(surf::PointSurface{𝔼{N},C}; k::Int=5) where {N,C<:CRS}
+    compute_normals(points::AbstractVector{<:Point}; k = 5)
+    compute_normals(surf::PointSurface; k = 5)
 
-Estimate the normals of a set of points that form a surface. Uses the PCA approach from "Surface Reconstruction from Unorganized Points" - Hoppe (1992).
+Estimate unit normals of points sampled from a surface (a curve in 2D) by principal component
+analysis of each point's `k` nearest points, itself included (Hoppe 1992).
 
-Requires Euclidean manifold (`𝔼{2}` or `𝔼{3}`). This function assumes flat space geometry.
-
+PCA yields an axis, not a direction, so the signs are arbitrary: follow with
+[`orient_normals!`](@ref).
 """
-function compute_normals(surf::PointSurface{𝔼{N}, C}; k::Int = 5) where {N, C <: CRS}
-    k = k > length(surf) ? length(surf) : k
-    pts = points(surf)
-    return compute_normals(pts; k = k)
+function compute_normals(points::AbstractVector{<:Point{𝔼{N}}}; k::Integer = 5) where {N}
+    neighborhoods = _neighborhoods(points, k)
+    return tmap(ids -> _compute_normal(points[ids]), neighborhoods)
 end
-
-function compute_normals(points::AbstractVector{<:Point{𝔼{N}}}; k::Int = 5) where {N}
-    k = k > length(points) ? length(points) : k
-    search_method = KNearestSearch(points, k)
-    return compute_normals(search_method, points)
-end
-
-# TODO do not include points near edge.
-"""
-    compute_normals(search_method::KNearestSearch, surf::PointSurface{𝔼{N},C}) where {N,C<:CRS}
-
-Estimate the normals of a set of points that form a surface. Uses the PCA approach from "Surface Reconstruction from Unorganized Points" - Hoppe (1992).
-
-Requires Euclidean manifold (`𝔼{2}` or `𝔼{3}`). This function assumes flat space geometry.
-
-"""
-function compute_normals(
-        search_method::KNearestSearch,
-        surf::PointSurface{𝔼{N}, C},
-    ) where {N, C <: CRS}
-    return compute_normals(search_method, points(surf))
-end
-
-function compute_normals(
-        search_method::KNearestSearch,
-        points::AbstractVector{<:Point{𝔼{N}}},
-    ) where {N}
-    neighbors = search.(points, Ref(search_method))
-    normals = tmap(n -> _compute_normal(points[n]), neighbors)
-    return normals
-end
-
-"""
-    update_normals!(surf::PointSurface{𝔼{N},C}; k::Int=5) where {N,C<:CRS}
-
-Update the normals of the boundary of a surf. This is necessary whenever the points change for any reason.
-
-Requires Euclidean manifold (`𝔼{2}` or `𝔼{3}`). This function assumes flat space geometry.
-
-"""
-function update_normals!(surf::PointSurface{𝔼{N}, C}; k::Int = 5) where {N, C <: CRS}
-    k = k > length(surf) ? length(surf) : k
-    neighbors = search(surf, KNearestSearch(surf, k))
-    normals = normal(surf)
-    pts = points(surf)
-    return tmap!(n -> _compute_normal(pts[n]), normals, neighbors)
-end
+compute_normals(surf::PointSurface{𝔼{N}}; k::Integer = 5) where {N} = compute_normals(points(surf); k)
 
 function _compute_normal(points::AbstractVector{<:Point{𝔼{N}}}) where {N}
-    # from "Surface Reconstruction from Unorganized Points" - Hoppe (1992).
     v = map(x -> ustrip.(x), to.(points))
     _, Q = eigen(Symmetric(cov(v)))
     return SVector(Q[:, 1])
 end
 
 """
-    orient_normals!(search_method::KNearestSearch, normals::AbstractVector{<:AbstractVector}, points)
+    update_normals!(surf::PointSurface; k = 5) -> surf
+    update_normals!(boundary::PointBoundary; k = 5) -> boundary
+    update_normals!(cloud::PointCloud; k = 5) -> cloud
 
-Correct the orientation of normals on a surface as the [`compute_normals`](@ref) function does not guarantee if the normal is inward or outward facing. Uses the approach from "Surface Reconstruction from Unorganized Points" - Hoppe (1992).
-
+Recompute normals in place after the points have changed. Each new normal keeps to the side the
+previous one pointed to, so an oriented surface stays oriented.
 """
-function orient_normals!(
-        search_method::KNearestSearch,
-        normals::AbstractVector{<:AbstractVector},
-        points,
-    )
-    # build minimum spanning tree based on angle between normals
-    neighbors = search.(points, Ref(search_method))
-
-    g = build_normal_weighted_graph(normals, neighbors)
-
-    # TODO below is slow
-    mst = kruskal_mst(g)
-    g_mst = SimpleGraph(nv(g)) #Create a new graph
-    for ew in mst
-        add_edge!(g_mst, ew.src, ew.dst)
+function update_normals!(surf::PointSurface{𝔼{N}}; k::Integer = 5) where {N}
+    normals = normal(surf)
+    for (i, n) in enumerate(compute_normals(points(surf); k))
+        normals[i] = n ⋅ normals[i] < zero(eltype(n)) ? -n : n
     end
+    return surf
+end
 
-    # check if highest point (in Z direction) faces up, correct if not
-    start = argmax(last.(to.(points)))
-    if last(normals[start]) < 0
-        normals[start] = -normals[start]
-    end
-
-    # Iterative DFS traversal of minimum spanning tree (avoids stack overflow on large clouds)
-    parents = dfs_parents(g_mst, start)
-    visited = falses(length(parents))
-    stack = Int[start]
-    visited[start] = true
-    while !isempty(stack)
-        ivertex = pop!(stack)
-        if normals[ivertex] ⋅ normals[parents[ivertex]] < 0
-            normals[ivertex] = -normals[ivertex]
-        end
-        for nb in Graphs.neighbors(g_mst, ivertex)
-            if !visited[nb]
-                visited[nb] = true
-                push!(stack, nb)
-            end
-        end
-    end
-
-    return nothing
+function update_normals!(x::Union{PointBoundary, PointCloud}; k::Integer = 5)
+    foreach(surf -> update_normals!(surf; k), surfaces(x))
+    return x
 end
 
 """
-    orient_normals!(normals::AbstractVector{<:AbstractVector}, points::AbstractVector{<:Point{𝔼{N}}}; k::Int=5) where {N}
+    orient_normals!(normals, points; k = 5) -> normals
+    orient_normals!(surf::PointSurface; k = 5) -> surf
+    orient_normals!(boundary::PointBoundary; k = 5) -> boundary
+    orient_normals!(cloud::PointCloud; k = 5) -> cloud
 
-Correct the orientation of normals on a surface as the [`compute_normals`](@ref) function does not guarantee if the normal is inward or outward facing. Uses the approach from "Surface Reconstruction from Unorganized Points" - Hoppe (1992).
+Flip normals in place so that they consistently point outward (Hoppe 1992).
 
-Requires Euclidean manifold (`𝔼{2}` or `𝔼{3}`). This function uses Euclidean dot products for orientation consistency.
+The sign is propagated along a minimum spanning tree of the `k`-nearest-neighbor graph, whose
+edges prefer near-parallel normals. It starts at the point with the largest last coordinate,
+where the outward normal must point up. A boundary or cloud is oriented as a whole: one
+surface alone, such as the bottom of a box, does not reveal which side is outside.
 
+When the graph falls apart into separate pieces, each is oriented as an outer boundary. For a
+cavity inside a solid, flip its normals afterwards.
 """
 function orient_normals!(
         normals::AbstractVector{<:AbstractVector},
         points::AbstractVector{<:Point{𝔼{N}}};
-        k::Int = 5,
+        k::Integer = 5,
     ) where {N}
-    k = k > length(points) ? length(points) : k
-    # build minimum spanning tree based on angle between normals
-    search_method = KNearestSearch(points, k)
-    return orient_normals!(search_method, normals, points)
-end
+    length(normals) == length(points) || throw(
+        DimensionMismatch("got $(length(normals)) normals for $(length(points)) points")
+    )
+    tree = _minimum_spanning_forest(normals, _neighborhoods(points, k))
+    height = map(p -> last(to(p)), points)
 
-function orient_normals!(surf::PointSurface{𝔼{N}, C}; k::Int = 5) where {N, C <: CRS}
-    k = k > length(surf) ? length(surf) : k
-    return orient_normals!(normal(surf), points(surf); k = k)
-end
-
-function orient_normals!(cloud::PointCloud{𝔼{N}, C}; k::Int = 5) where {N, C <: CRS}
-    for surf in surfaces(cloud)
-        orient_normals!(surf; k = k)
+    visited = falses(length(points))
+    stack = Int[]
+    for start in sortperm(height; rev = true)
+        visited[start] && continue
+        visited[start] = true
+        n = normals[start]
+        last(n) < zero(last(n)) && (normals[start] = -n)
+        push!(stack, start)
+        while !isempty(stack)
+            i = pop!(stack)
+            for j in Graphs.neighbors(tree, i)
+                visited[j] && continue
+                visited[j] = true
+                d = normals[i] ⋅ normals[j]
+                d < zero(d) && (normals[j] = -normals[j])
+                push!(stack, j)
+            end
+        end
     end
-    return
+    return normals
 end
 
-# TODO optimize
-function build_normal_weighted_graph(normals::AbstractVector{<:AbstractVector}, neighbors)
-    g = SimpleWeightedGraph(length(normals))
-    T = eltype(first(normals))
-    epsilon = eps(T) * 1.0e2 # offset because edge weight cannot be 0
-    unitless_normals = map(n -> ustrip.(n), normals)
-    for n in neighbors, v in n[2:end]
-        weight = one(T) - abs(unitless_normals[n[1]] ⋅ unitless_normals[v]) + epsilon
-        add_edge!(g, n[1], v, weight)
+function orient_normals!(surf::PointSurface{𝔼{N}}; k::Integer = 5) where {N}
+    orient_normals!(normal(surf), points(surf); k)
+    return surf
+end
+
+function orient_normals!(boundary::PointBoundary{𝔼{N}}; k::Integer = 5) where {N}
+    normals = orient_normals!(normal(boundary), points(boundary); k)
+    offset = 0
+    for surf in surfaces(boundary)
+        ids = offset .+ (1:length(surf))
+        normal(surf) .= view(normals, ids)
+        offset += length(surf)
     end
-    return g
+    return boundary
+end
+
+function orient_normals!(cloud::PointCloud{𝔼{N}}; k::Integer = 5) where {N}
+    orient_normals!(boundary(cloud); k)
+    return cloud
+end
+
+"""
+    _minimum_spanning_forest(normals, neighborhoods) -> SimpleGraph
+
+Kruskal's algorithm on the neighbor graph with edge weights `1 - |nᵢ ⋅ nⱼ|`.
+"""
+function _minimum_spanning_forest(normals, neighborhoods)
+    n = length(normals)
+    unit_free = map(v -> ustrip.(v), normals)
+    edges = Tuple{Int, Int}[]
+    for (i, ids) in enumerate(neighborhoods), j in ids
+        i == j || push!(edges, minmax(i, j))
+    end
+    unique!(sort!(edges))
+    order = sortperm(map(((i, j),) -> 1 - abs(unit_free[i] ⋅ unit_free[j]), edges))
+
+    parent = collect(1:n)
+    function root(i)
+        while parent[i] != i
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        end
+        return i
+    end
+
+    forest = SimpleGraph(n)
+    for e in order
+        i, j = edges[e]
+        ri, rj = root(i), root(j)
+        ri == rj && continue
+        parent[ri] = rj
+        add_edge!(forest, i, j)
+    end
+    return forest
+end
+
+"""
+    _estimate_areas(points; k = 12) -> Vector
+
+Surface area (length in 2D) each point stands for, from the distance `r` to its `k`th neighbor:
+a disk of area `πr²` holds about `k` points.
+"""
+function _estimate_areas(points::AbstractVector{<:Point{𝔼{N}, C}}; k::Integer = N == 2 ? 2 : 12) where {N, C}
+    len_unit = Unitful.unit(lentype(C))
+    T = CoordRefSystems.mactype(C)
+    k = min(k, length(points) - 1)
+    k < 1 && return fill(zero(T) * len_unit^(N - 1), length(points))
+    _, dists = _knn(points, k)
+    ball(r) = N == 2 ? 2r : T(π) * r^2
+    return map(d -> ball(last(d)) / k * len_unit^(N - 1), dists)
 end

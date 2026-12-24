@@ -17,25 +17,29 @@ struct PointBoundary{M <: Manifold, C <: CRS} <: Domain{M, C}
     function PointBoundary(
             surfaces::LittleDict{Symbol, <:PointSurface{M, C}},
         ) where {M <: Manifold, C <: CRS}
+        foreach(_check_surface_name, keys(surfaces))
         return new{M, C}(surfaces)
     end
 end
 
-function PointBoundary(points, normals, areas)
-    surf = PointSurface(points, normals, areas)
-    M = manifold(surf)
-    C = crs(surf)
-    surfaces = LittleDict{Symbol, PointSurface{M, C}}(:surface1 => surf)
-    return PointBoundary(surfaces)
+PointBoundary(points, normals, areas) = _single_surface_boundary(PointSurface(points, normals, areas))
+
+# `global_to_local` reports volume points as `(:volume, i)`.
+function _check_surface_name(name::Symbol)
+    name === :volume && throw(ArgumentError("a surface cannot be named :volume, which denotes the interior points"))
+    return name
 end
 
-function PointBoundary(points)
-    normals = compute_normals(points)
-    C = crs(first(points))
-    T = CoordRefSystems.mactype(C)
-    L = lentype(C)
-    areas = zeros(typeof(zero(T) * oneunit(L)^2), length(points))
-    return PointBoundary(points, normals, areas)
+"""
+    PointBoundary(points; k = 5)
+
+Boundary with the single surface `:surface1`, whose normals and areas are estimated from the
+points (see [`PointSurface`](@ref)).
+"""
+PointBoundary(points; k::Int = 5) = _single_surface_boundary(PointSurface(points; k))
+
+function _single_surface_boundary(surf::PointSurface)
+    return PointBoundary(LittleDict{Symbol, PointSurface{manifold(surf), crs(surf)}}(:surface1 => surf))
 end
 
 """
@@ -45,21 +49,16 @@ Load a surface mesh and take its face centers as boundary points. The file's
 raw coordinates are reinterpreted in `unit` (see [`import_mesh`](@ref)); run
 [`geometry_info`](@ref) first when unsure which unit the file was exported in.
 """
-function PointBoundary(filepath::AbstractString, unit::Unitful.Units)
-    points, normals, areas, _ = import_surface(filepath, unit)
-    surf = PointSurface(points, normals, areas)
-    M = manifold(surf)
-    C = crs(surf)
-    surfaces = LittleDict{Symbol, PointSurface{M, C}}(:surface1 => surf)
-    return PointBoundary(surfaces)
-end
+PointBoundary(filepath::AbstractString, unit::Unitful.Units) = PointBoundary(import_mesh(filepath, unit))
 
-# Breaking-change guard: a bare path would otherwise fall into the generic
-# PointBoundary(points) method and fail deep inside compute_normals.
-function PointBoundary(::AbstractString)
+# A bare path would otherwise fall into the generic `points` method and fail
+# deep inside it.
+PointBoundary(filepath::AbstractString) = _throw_missing_unit("PointBoundary", filepath)
+
+function _throw_missing_unit(name, filepath)
     throw(
         ArgumentError(
-            "PointBoundary(filepath) now requires a unit, e.g. PointBoundary(filepath, u\"mm\"). " *
+            "$name(filepath) requires a unit, e.g. $name($(repr(filepath)), u\"mm\"). " *
                 "Mesh files carry no unit metadata — run geometry_info(filepath) to inspect the raw extents.",
         )
     )
@@ -69,20 +68,26 @@ end
     PointBoundary(mesh::SimpleMesh)
 
 Create a `PointBoundary` from a `SimpleMesh` by taking the centroids of its
-elements as points, normals directly from mesh face geometry, and areas from
-`Meshes.area`.
+elements as points, with the elements' own normals (from their winding) and
+areas. Elements of zero area have no normal and are dropped with a warning.
 
-Note: depends on the mesh's discretization and is not guaranteed to be a good
-representation of the original geometry. Use with caution.
+The points are only as evenly spaced as the mesh; use
+`PointBoundary(mesh, spacing)` to sample the surface at a chosen spacing.
 """
 function PointBoundary(mesh::SimpleMesh)
-    points = map(centroid, elements(mesh))
-    normals = map(elements(mesh)) do elem
-        n = Meshes.normal(elem)
-        SVector(ustrip(n[1]), ustrip(n[2]), ustrip(n[3]))
-    end
-    areas = map(Meshes.area, elements(mesh))
+    points, normals, areas = _face_samples(mesh)
     return PointBoundary(points, normals, areas)
+end
+
+function _face_samples(mesh::SimpleMesh)
+    faces = collect(elements(mesh))
+    areas = map(Meshes.area, faces)
+    keep = findall(>(zero(eltype(areas))), areas)
+    n_dropped = length(faces) - length(keep)
+    n_dropped > 0 && @warn "Dropped $n_dropped mesh element(s) of zero area"
+    isempty(keep) && throw(ArgumentError("mesh has no element with a nonzero area"))
+    normals = map(f -> (n = Meshes.normal(f); SVector(ntuple(d -> ustrip(n[d]), length(n)))), faces[keep])
+    return map(centroid, faces[keep]), normals, areas[keep]
 end
 
 to(boundary::PointBoundary) = to.(points(boundary))
@@ -146,6 +151,7 @@ end
 Convert a boundary-global index to a `(surface_name, local_index)` tuple.
 """
 function global_to_local(boundary::PointBoundary, global_idx::Int)
+    global_idx >= 1 || throw(BoundsError(boundary, global_idx))
     offset = 0
     for (name, s) in pairs(namedsurfaces(boundary))
         if global_idx <= offset + length(s)
@@ -176,13 +182,11 @@ Base.names(boundary::PointBoundary) = collect(keys(namedsurfaces(boundary)))
 Base.size(boundary::PointBoundary) = (length(boundary),)
 Base.getindex(boundary::PointBoundary, name::Symbol) = namedsurfaces(boundary)[name]
 function Base.getindex(boundary::PointBoundary, index::Int)
-    if index > length(boundary)
-        throw(BoundsError(boundary, index))
-    end
     name, local_idx = global_to_local(boundary, index)
     return points(boundary[name])[local_idx]
 end
 function Base.setindex!(boundary::PointBoundary, surf::PointSurface, name::Symbol)
+    _check_surface_name(name)
     hassurface(boundary, name) && throw(ArgumentError("surface name already exists."))
     namedsurfaces(boundary)[name] = surf
     return nothing

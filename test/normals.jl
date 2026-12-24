@@ -15,8 +15,7 @@
     @test any((WhatsThePoint._compute_normal(circle2D[1:3]),) .≈ (ne, -ne))
 
     k = 3
-    search_method = KNearestSearch(circle2D, k)
-    computed_normals = compute_normals(search_method, circle2D)
+    computed_normals = compute_normals(circle2D; k)
 
     @test all([any((computed_normals[i],) .≈ n) for (i, n) in enumerate(test_normals)])
     orient_normals!(computed_normals, circle2D; k = k)
@@ -29,10 +28,6 @@
     computed_surf = compute_normals(surf; k = k)
     @test length(computed_surf) == length(surf)
     @test all([any((computed_surf[i],) .≈ n) for (i, n) in enumerate(test_normals)])
-
-    # Test compute_normals with KNearestSearch and PointSurface
-    computed_surf_search = compute_normals(search_method, surf)
-    @test computed_surf_search ≈ computed_surf
 
     # Test orient_normals! with PointCloud
     cloud = PointCloud(PointBoundary(circle2D))
@@ -68,8 +63,7 @@ end
     test_normals = [[n, -n] for n in correct_normals]
 
     k = 5
-    search_method = KNearestSearch(sphere3d, k)
-    computed_normals = compute_normals(search_method, sphere3d)
+    computed_normals = compute_normals(sphere3d; k)
 
     @test all(
         [
@@ -92,10 +86,6 @@ end
                 (i, n) in enumerate(test_normals)
         ]
     )
-
-    # Test compute_normals with KNearestSearch and PointSurface
-    computed_surf_search = compute_normals(search_method, surf)
-    @test length(computed_surf_search) == length(surf)
 
     # Test orient_normals! with PointCloud
     cloud = PointCloud(PointBoundary(sphere3d))
@@ -134,4 +124,32 @@ end
     orient_normals!(surf)
 
     @test normal(surf) ≈ original_normals
+end
+
+@testitem "normals point out of a boundary built from bare points" setup = [CommonImports] begin
+    circle = Point.([(cos(θ), sin(θ)) for θ in range(0, 2π; length = 101)[1:100]])
+    bnd = PointBoundary(circle)
+    @test all(n ⋅ ustrip.(to(p)) > 0 for (n, p) in zip(normal(bnd), circle))
+    @test sum(area(bnd)) ≈ 2π * m rtol = 0.01
+end
+
+@testitem "orient_normals! orients a split boundary as a whole" setup = [CommonImports, OctreeTestData] begin
+    # The highest point of a cube's bottom face says nothing about which side is outside.
+    bnd = PointBoundary(OctreeTestData.unit_cube_mesh(), 0.1m)
+    split_surface!(bnd, 75°)
+    @test length(names(bnd)) == 6
+    outward(b) = all(n ⋅ (ustrip.(to(p)) .- 0.5) > 0 for (n, p) in zip(normal(b), points(b)))
+    @test outward(bnd)
+    orient_normals!(bnd)
+    @test outward(bnd)
+    update_normals!(bnd)
+    @test outward(bnd)
+end
+
+@testitem "orient_normals! reaches every disconnected piece" setup = [CommonImports] begin
+    circle(x0) = Point.([(x0 + cos(θ), sin(θ)) for θ in range(0, 2π; length = 51)[1:50]])
+    pts = vcat(circle(0.0), circle(10.0))
+    normals = orient_normals!(compute_normals(pts), pts)
+    centers = vcat(fill(SVector(0.0, 0.0), 50), fill(SVector(10.0, 0.0), 50))
+    @test all(n ⋅ (ustrip.(to(p)) - c) > 0 for (n, p, c) in zip(normals, pts, centers))
 end

@@ -61,7 +61,8 @@ function _discretize_volume(
         c = coords(p)
         new_points[dotnr] = Point(c.x, c.y, heights[current_id])
     end
-    new_points = filter(x -> isinside(x, cloud), new_points[1:dotnr])
+    resize!(new_points, dotnr)
+    new_points = new_points[isinside(new_points, cloud)]
     ProgressMeter.finish!(prog)
 
     return PointVolume(new_points)

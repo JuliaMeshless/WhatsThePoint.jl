@@ -334,3 +334,28 @@ end
     # Check neighbors still valid
     @test length(neighbors(vol)) == length(points)
 end
+
+@testitem "coincident points are not their own neighbors" setup = [CommonImports] begin
+    Random.seed!(1)
+    pts = rand(Point, 30)
+    pts[2] = pts[3] = pts[1]
+    cloud = set_topology(PointCloud(PointBoundary(pts)), KNNTopology, 5)
+    @test all(i -> i ∉ neighbors(cloud, i) && allunique(neighbors(cloud, i)), 1:30)
+    @test all(i -> length(neighbors(cloud, i)) == 5, 1:30)
+    @test_throws ArgumentError set_topology(cloud, KNNTopology, 30)
+end
+
+@testitem "RadiusTopology with a radius that varies in space" setup = [CommonImports] begin
+    using Unitful: mm
+
+    pts = [Point(x * 1.0mm, 0.0mm) for x in 0:10]
+    vol = PointVolume(pts)
+    @test neighbors(set_topology(vol, RadiusTopology, 1.5mm), 5) |> sort == [4, 6]
+    @test neighbors(set_topology(vol, RadiusTopology, 0.0015m), 5) |> sort == [4, 6]
+
+    graded = set_topology(vol, RadiusTopology, p -> 1.5mm + 0.5 * to(p)[1])
+    @test neighbors(graded, 1) == [2]
+    @test length(neighbors(graded, 11)) == 6
+
+    @test_throws ArgumentError set_topology(vol, RadiusTopology, 2)
+end

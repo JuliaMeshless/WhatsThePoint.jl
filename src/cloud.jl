@@ -24,6 +24,7 @@ function PointCloud(boundary::PointBoundary{M, C}) where {M, C}
 end
 
 PointCloud(filepath::AbstractString, unit::Unitful.Units) = PointCloud(PointBoundary(filepath, unit))
+PointCloud(filepath::AbstractString) = _throw_missing_unit("PointCloud", filepath)
 
 """
     PointCloud(boundary::PointBoundary{M,C1}, volume::PointVolume{M,C2}, topo)
@@ -89,9 +90,6 @@ function Base.setindex!(cloud::PointCloud, surf::PointSurface, name::Symbol)
     return nothing
 end
 function Base.getindex(cloud::PointCloud, index::Int)
-    if index > length(cloud)
-        throw(BoundsError(cloud, index))
-    end
     component, local_idx = global_to_local(cloud, index)
     if component === :volume
         return volume(cloud)[local_idx]
@@ -154,6 +152,7 @@ Returns `(:volume, local_idx)` for volume indices, or
 `(surface_name, local_idx)` for boundary indices.
 """
 function global_to_local(cloud::PointCloud, global_idx::Int)
+    1 <= global_idx <= length(cloud) || throw(BoundsError(cloud, global_idx))
     b = boundary(cloud)
     if global_idx <= length(b)
         return global_to_local(b, global_idx)

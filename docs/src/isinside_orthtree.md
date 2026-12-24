@@ -12,7 +12,7 @@ WhatsThePoint provides four approaches for testing whether points lie inside a c
 |--------|-----------|------------|-------------|
 | Winding number | 2D | O(M) per query | Small boundaries, few queries |
 | Quadtree-accelerated | 2D | O(1) most queries | Many queries or large boundaries |
-| Green's function | 3D | O(M) per query | Small/medium meshes |
+| Green's function | 3D | O(M) per query | Boundaries without a mesh |
 | Octree-accelerated | 3D | O(1) most queries | Large meshes (>10k triangles) |
 
 *M = number of boundary segments (2D) or triangles (3D).*
@@ -34,7 +34,11 @@ This is the same geometry index the 2D `Orthtree` discretization algorithm build
 
 ## 3D: Green's Function
 
-For 3D domains without an octree, `isinside` uses a **Green's function approach**. The solid angle subtended by each boundary triangle at the query point is summed — a total of 4π means the point is inside. This is O(M) per query where M is the number of boundary triangles.
+For 3D domains without an octree, `isinside` uses a **Green's function approach**. Every boundary point stands for a small patch of surface with its normal and area; the solid angles the patches subtend at the query point are added up, and a total of 4π means the point is inside. This is O(M) per query where M is the number of boundary points.
+
+Each patch is treated as if it were concentrated at its point, which is accurate only when the query is farther from the wall than the patch is wide. On a coarse mesh that fails visibly: with a cube of 12 triangles, about one interior point in six is reported outside. Use a [`TriangleOctree`](@ref) whenever you have the mesh and either it is coarse or the points sit close to the wall.
+
+When testing many points, pass them together, `isinside(points, boundary)`: the setup is shared and the queries run in parallel.
 
 ## 3D: Octree-Accelerated
 
@@ -113,8 +117,8 @@ cloud = discretize(boundary, spacing; alg=Orthtree(mesh), max_points=200_000)
 ## Choosing an Approach
 
 - **2D problems:** The winding number is used automatically — no configuration needed. For many queries or large boundaries, build a `SegmentQuadtree`.
-- **Small 3D meshes (<10k triangles):** The default Green's function works fine.
-- **Large 3D meshes (>10k triangles):** Build a `TriangleOctree` and pass it to `isinside` or `SlakKosec` for orders-of-magnitude speedup.
+- **3D, boundary points only:** The default Green's function, for points farther from the wall than the boundary spacing.
+- **3D, mesh available:** Build a `TriangleOctree` and pass it to `isinside` or `SlakKosec` for orders-of-magnitude speedup.
 - **When you need volume points directly:** Use `Orthtree` to skip the separate isinside step entirely.
 
 ## Query Functions
