@@ -1,9 +1,8 @@
 function Meshes.KNearestSearch(
         cloud::Union{PointCloud, PointBoundary, PointSurface},
-        k::Int;
-        metric = Euclidean(),
+        k::Int,
     )
-    return KNearestSearch(points(cloud), k; metric = metric)
+    return KNearestSearch(points(cloud), k)
 end
 
 function Meshes.search(

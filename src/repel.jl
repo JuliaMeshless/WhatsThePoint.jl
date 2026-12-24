@@ -256,7 +256,7 @@ function _relax!(
         tmap!(p, 1:n_move) do id
             xi = p_old[id]
             ids, dists = buffers[]
-            knn!(ids, dists, tree_ref[], _raw_point(xi), kk, true)
+            knn!(ids, dists, tree_ref[], _raw_point(xi), kk)
             s = spacing(xi)
 
             # Skip the point's own snapshot entry by index, not by position:
@@ -499,7 +499,7 @@ function _deposit_escaped!(
         sitec = Tc.(site)
         site_pt = Point(sitec[1] * len_unit, sitec[2] * len_unit, sitec[3] * len_unit)
         thr = deposit_ratio * ustrip(spacing(site_pt))
-        ids_near, _ = knn(tree, _raw_point(site_pt), kq, true)
+        ids_near, _ = knn(tree, _raw_point(site_pt), kq)
         occupied = any(
             j -> j != id && is_bnd[j] && ustrip(norm(p[j] - site_pt)) < thr,
             ids_near,
