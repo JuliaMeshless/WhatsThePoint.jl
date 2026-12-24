@@ -18,8 +18,8 @@ include("spacing_guidance.jl")
 
 Generate volume points for the given boundary and return a new PointCloud.
 
-`spacing` can be either an `AbstractSpacing` object or a bare `Unitful.Length` value
-(which will be wrapped in `ConstantSpacing`).
+`spacing` is an [`AbstractSpacing`](@ref), a bare length such as `1mm`, or a function of
+position returning a length. Its unit need not match the boundary's.
 
 # Keyword Arguments
 - `alg`: Discretization algorithm (default: `SlakKosec()` in 3D; in 2D, an
@@ -44,7 +44,7 @@ cloud = discretize(boundary, 3.0m; alg=Orthtree(mesh))
 """
 function discretize(
         bnd::PointBoundary,
-        spacing::AbstractSpacing;
+        spacing::SpacingLike;
         alg::Union{Nothing, AbstractNodeGenerationAlgorithm} = nothing,
         max_points::Union{Int, Nothing} = nothing,
     )
@@ -149,10 +149,11 @@ to 10_000_000.
 """
 function discretize(
         cloud::PointCloud,
-        spacing::AbstractSpacing;
+        spacing::SpacingLike;
         alg::Union{Nothing, AbstractNodeGenerationAlgorithm} = nothing,
         max_points::Union{Int, Nothing} = nothing,
     )
+    spacing = _as_spacing(spacing)
     resolved = _resolve_alg(boundary(cloud), spacing, alg)
     new_volume = _discretize_volume(cloud, spacing, resolved; max_points = max_points)
     return PointCloud(boundary(cloud), new_volume, NoTopology())
@@ -160,29 +161,12 @@ end
 
 function calculate_ninit(cloud::PointCloud{𝔼{3}}, s::ConstantSpacing)
     bbox = boundingbox(cloud)
-    extent = bbox.max - bbox.min
-    return (ceil(Int, extent[1] * 10 / s.Δx), ceil(Int, extent[2] * 10 / s.Δx))
+    extent = maximum(bbox) - minimum(bbox)
+    return (ceil(Int, Unitful.NoUnits(extent[1] * 10 / s.Δx)), ceil(Int, Unitful.NoUnits(extent[2] * 10 / s.Δx)))
 end
 
 function calculate_ninit(cloud::PointCloud{𝔼{2}}, s::ConstantSpacing)
     bbox = boundingbox(cloud)
-    extent = bbox.max - bbox.min
-    return ceil(Int, extent[1] * 10 / s.Δx)
-end
-
-# Convenience overloads: accept bare Unitful.Length and wrap in ConstantSpacing
-function discretize(
-        bnd::PointBoundary,
-        spacing::Unitful.Length;
-        kwargs...,
-    )
-    return discretize(bnd, ConstantSpacing(spacing); kwargs...)
-end
-
-function discretize(
-        cloud::PointCloud,
-        spacing::Unitful.Length;
-        kwargs...,
-    )
-    return discretize(cloud, ConstantSpacing(spacing); kwargs...)
+    extent = maximum(bbox) - minimum(bbox)
+    return ceil(Int, Unitful.NoUnits(extent[1] * 10 / s.Δx))
 end

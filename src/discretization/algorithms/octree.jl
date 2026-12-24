@@ -136,18 +136,14 @@ function Orthtree(
         T(node_min_ratio)
     elseif !isnothing(spacing)
         # Compute from spacing
-        h_min = _extract_min_spacing(spacing)
+        h_min = minimum_spacing(spacing)
         if !isnothing(h_min)
-            # Compute domain size (strip units to the mesh machine type)
-            bbox = Meshes.boundingbox(mesh)
-            extents = bbox.max - bbox.min
-            # Get maximum extent value, stripping units
-            extent_values = [T(ustrip(extents[i])) for i in 1:length(extents)]
-            max_extent = maximum(extent_values)
+            bmin, bmax = domain_bounds(triangle_octree)
+            max_extent = maximum(bmax - bmin)
 
             # Node octree must resolve features alpha times smaller than minimum spacing
             # to properly capture spacing variations across the domain
-            min_resolvable_size = h_min / T(alpha)
+            min_resolvable_size = ustrip(len_unit(triangle_octree), h_min) / T(alpha)
             T(min_resolvable_size) / max_extent
         else
             # Unknown spacing type, fall back to triangle octree ratio
@@ -179,8 +175,9 @@ resolved automatically by nesting parity.
 """
 function SegmentQuadtree(bnd::PointBoundary{𝔼{2}, C}; kwargs...) where {C}
     T = CoordRefSystems.mactype(C)
-    loops = [[_extract_vertex(T, p) for p in points(surf)] for surf in surfaces(bnd)]
-    return SegmentQuadtree(loops; len_unit = Unitful.unit(lentype(C)), kwargs...)
+    lu = Unitful.unit(lentype(C))
+    loops = [[_extract_vertex(T, p, lu) for p in points(surf)] for surf in surfaces(bnd)]
+    return SegmentQuadtree(loops; len_unit = lu, kwargs...)
 end
 
 """
@@ -228,14 +225,14 @@ function Orthtree(
     node_ratio = if !isnothing(node_min_ratio)
         T(node_min_ratio)
     elseif !isnothing(spacing)
-        h_min = _extract_min_spacing(spacing)
+        h_min = minimum_spacing(spacing)
         if !isnothing(h_min)
             bmin, bmax = domain_bounds(quadtree)
             max_extent = maximum(bmax - bmin)
 
             # Node quadtree must resolve features alpha times smaller than
             # minimum spacing to capture spacing variations across the domain
-            min_resolvable_size = h_min / T(alpha)
+            min_resolvable_size = ustrip(len_unit(quadtree), h_min) / T(alpha)
             T(min_resolvable_size) / max_extent
         else
             geometry_min_ratio
@@ -275,6 +272,21 @@ assembly would either throw on the CRS mismatch or mix coordinates 1000× apart.
     [Point((pt .* len_unit)...) for pt in raw]
 
 """
+    _check_same_unit(geometry, len_unit)
+
+Throw unless a geometry index stores its coordinates in the cloud's length unit.
+"""
+function _check_same_unit(geometry::AbstractGeometryIndex, lu::Unitful.Units)
+    len_unit(geometry) == lu || throw(
+        ArgumentError(
+            "the geometry index is in $(len_unit(geometry)) but the points are in $lu — " *
+                "import the mesh and the boundary with the same unit"
+        )
+    )
+    return nothing
+end
+
+"""
     _auto_min_ratio(::Type{T}, n, dim) where {T}
 
 Default geometry tree resolution from the element count: `1 / (4 * n^(1/dim))`
@@ -290,22 +302,6 @@ function _auto_min_ratio(::Type{T}, n::Int, dim::Int) where {T}
     # This ensures accurate geometry representation in high-curvature regions
     return inv(T(4) * T(n)^inv(T(dim)))
 end
-
-"""
-    _extract_min_spacing(spacing)
-
-Extract minimum spacing value from spacing object (field access, no sampling).
-"""
-function _extract_min_spacing(spacing::ConstantSpacing)
-    return float(ustrip(spacing.Δx))
-end
-
-function _extract_min_spacing(spacing::BoundaryLayerSpacing)
-    return float(ustrip(spacing.at_wall))
-end
-
-# Fallback for other spacing types: return nothing to indicate unknown
-_extract_min_spacing(::AbstractSpacing) = nothing
 
 """
     _rand_point_in_box(bbox_min, bbox_max)
@@ -717,18 +713,16 @@ function _gradient_limit_field(
 end
 
 """
-    _LeafSpacing(node_tree, field, fallback, len_unit) <: AbstractSpacing
+    _LeafSpacing(node_tree, field, fallback)
 
 Spacing that reads a precomputed per-leaf field (the gradient-limited envelope)
-by `find_leaf` lookup, falling back to the original `spacing` outside the tree.
-Lets the sampler, grid sizing, and point-count estimate all see the limited
-field through the usual `_spacing_value` / call interface.
+by `find_leaf` lookup, falling back to the original spacing outside the tree.
+Like `_NumericSpacing`, it answers `_spacing_value` in bare numbers.
 """
-struct _LeafSpacing{T, NT, S, U} <: AbstractSpacing
+struct _LeafSpacing{T, NT, S}
     node_tree::NT
     field::Vector{T}
     fallback::S
-    len_unit::U
 end
 
 @inline function _spacing_value(::Type{T}, s::_LeafSpacing, c::SVector{N, T}) where {N, T}
@@ -737,12 +731,6 @@ end
         return s.field[leaf]
     end
     return _spacing_value(T, s.fallback, c)
-end
-
-function (s::_LeafSpacing{T})(p::Point) where {T}
-    cc = Meshes.to(p)
-    c = SVector{length(cc), T}(ustrip.(cc)...)
-    return _spacing_value(T, s, c) * s.len_unit
 end
 
 """
@@ -764,7 +752,6 @@ function _apply_gradient_limit(
     bbox_min, bbox_max = bounding_box(geometry_tree(geometry))
     diagonal = norm(bbox_max - bbox_min)
     criterion = SpacingCriterion(spacing, diagonal; alpha = alg.alpha, min_ratio = alg.node_min_ratio)
-    len_unit = Unitful.unit(spacing(Point(box_center(node_tree, leaves0[1])...)))
 
     local h_field
     max_rounds = 12
@@ -797,7 +784,7 @@ function _apply_gradient_limit(
         classification = classify_node_octree(node_tree, geometry)
     end
 
-    return node_tree, classification, _LeafSpacing(node_tree, h_field, spacing, len_unit)
+    return node_tree, classification, _LeafSpacing(node_tree, h_field, spacing)
 end
 
 """
@@ -911,9 +898,9 @@ function _discretize_volume(
         alg::Orthtree{M, <:CRS, T};
         max_points::Union{Int, Nothing} = nothing,
     ) where {M <: Manifold, C, T}
-    # The unit the boundary's coordinates were stripped of on entry
-    # (`_extract_vertex`); re-attached at every exit below.
-    len_unit = Unitful.unit(lentype(C))
+    # Unit of the bare numbers below, re-attached at every exit.
+    lu = Unitful.unit(lentype(C))
+    _check_same_unit(alg.geometry, lu)
 
     # Bridson is empty when the spacing is too coarse for the domain to host an
     # interior. Clamp (loudly) before the node tree is built — its resolution
@@ -921,6 +908,7 @@ function _discretize_volume(
     if alg.placement == :bridson
         spacing = _guard_coarse_spacing(spacing, alg.geometry, alg.bridson_factor)
     end
+    spacing = _numeric_spacing(spacing, lu)
 
     # Build and classify node tree (using infrastructure from src/octree/spacing_criterion.jl)
     print("  Building node tree...")
@@ -954,7 +942,7 @@ function _discretize_volume(
     # :bridson is a single global pass — no per-leaf allocation, candidate
     # filtering, or deficit fill (each would break the separation guarantee).
     if alg.placement == :bridson
-        seeds = [_extract_vertex(T, pt) for pt in points(boundary(_cloud))]
+        seeds = [_extract_vertex(T, pt, lu) for pt in points(boundary(_cloud))]
         print("  Bridson sampling ($(length(seeds)) boundary seeds)...")
         t3 = @elapsed vol_points = _generate_bridson(
             node_tree, classification, alg.geometry, spacing_used, seeds, max_points;
@@ -971,7 +959,7 @@ function _discretize_volume(
                     "Inspect it with `suggest_spacing(mesh)`."
             ),
         )
-        return PointVolume(_points_with_unit(vol_points, len_unit))
+        return PointVolume(_points_with_unit(vol_points, lu))
     end
 
     print("  Collecting weighted leaves...")
@@ -1036,5 +1024,5 @@ function _discretize_volume(
     end
 
     # Convert to Point objects
-    return PointVolume(_points_with_unit(raw_points, len_unit))
+    return PointVolume(_points_with_unit(raw_points, lu))
 end

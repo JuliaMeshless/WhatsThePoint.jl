@@ -175,15 +175,14 @@ struct _ClampedSpacing{S, Q} <: AbstractSpacing
     hmax::Q
 end
 
-function (s::_ClampedSpacing)(p::Union{Point, Vec})
+function (s::_ClampedSpacing)(p::Point)
     h = s.inner(p)
     return h < s.hmax ? h : s.hmax
 end
 
-function _extract_min_spacing(s::_ClampedSpacing)
-    im = _extract_min_spacing(s.inner)
-    hm = float(ustrip(s.hmax))
-    return isnothing(im) ? hm : min(im, hm)
+function minimum_spacing(s::_ClampedSpacing)
+    h = minimum_spacing(s.inner)
+    return isnothing(h) ? s.hmax : min(h, s.hmax)
 end
 
 # Finest spacing the *interior* prescribes — the quantity that decides whether
@@ -218,11 +217,11 @@ function _guard_coarse_spacing(spacing, geometry, bridson_factor)
     bmin, bmax = domain_bounds(geometry)
     Lmin = minimum(bmax - bmin)
     h_ceiling = Lmin / (2 * bridson_factor)
-    hmin_domain = _probe_min_spacing(spacing, bmin, bmax)
+    lu = len_unit(geometry)
+    hmin_domain = _probe_min_spacing(_numeric_spacing(spacing, lu), bmin, bmax)
     hmin_domain < h_ceiling && return spacing
 
     h_target = Lmin / 10
-    lu = unit(spacing(Point((0.5 .* (bmin + bmax))...)))
     @warn(
         "Spacing too coarse for this domain — clamping so generation is not empty. " *
             "The finest prescribed spacing exceeds the Poisson-disk ceiling " *

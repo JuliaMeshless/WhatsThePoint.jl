@@ -144,12 +144,11 @@ Control point density with different spacing strategies:
 spacing = ConstantSpacing(1mm)
 ```
 
-After an initial discretization, you can use variable spacing for a second pass:
+Or grade it with the distance to the boundary:
 
 ```julia
 # Variable spacing — denser near boundary, coarser in interior
-# Requires an existing PointCloud (uses boundary distances internally)
-spacing = LogLike(cloud, 0.5mm, 1.2)  # base_size, growth_rate
+spacing = LogLike(boundary, 0.5mm, 1.2)  # base_size, growth_rate
 cloud = discretize(boundary, spacing; alg=Orthtree(mesh))
 ```
 

@@ -46,7 +46,7 @@ cloud = repel(cloud, spacing; β=0.2, max_iters=1000, convergence=conv)
 |-----------|---------|-------------|
 | `force_model` | `ClippedSpacingForce(β)` | Force law, any [`RepelForceModel`](@ref) subtype |
 | `β` | `0.2` | Repulsion softening — feeds the default `force_model` |
-| `α` | `0.05 × min(spacing)` | Step size — distance points move per iteration |
+| `α` | `0.05` | Step size, as a fraction of the local spacing (dimensionless) |
 | `k` | `21` | Number of nearest neighbors used in repulsion stencil |
 | `max_iters` | `1000` | Maximum number of repulsion iterations |
 | `tol` | `1e-6` | Convergence tolerance on the force norm (the default force's residual plateaus above it — the quality stops below are the practical criteria) |

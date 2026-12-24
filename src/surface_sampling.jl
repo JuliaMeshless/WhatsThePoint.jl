@@ -33,7 +33,7 @@ surface under-sampled).
 """
 function sample_surface(
         mesh::SimpleMesh{𝔼{3}, C},
-        spacing::AbstractSpacing;
+        spacing::SpacingLike;
         factor::Real = 0.75,
         max_points::Int = 10_000_000,
         stall_limit::Int = 2000,
@@ -47,6 +47,8 @@ function sample_surface(
 
     # Build-once triangle cache; the dart loop below reads it per candidate.
     index = TriangleIndex(T, mesh)
+    lu = index.len_unit
+    h = _numeric_spacing(spacing, lu)
 
     # Triangle areas (for area-weighted sampling) and domain bounds.
     tri_areas = Vector{T}(undef, n_tri)
@@ -58,7 +60,7 @@ function sample_surface(
         tri_areas[i] = norm(cross(v2 - v1, v3 - v1)) / 2
         gmin = min.(gmin, min.(v1, min.(v2, v3)))
         gmax = max.(gmax, max.(v1, max.(v2, v3)))
-        r_min = min(r_min, f * _spacing_value(T, spacing, (v1 + v2 + v3) / 3))
+        r_min = min(r_min, f * _spacing_value(T, h, (v1 + v2 + v3) / 3))
     end
     cum_areas = cumsum(tri_areas)
     total_area = cum_areas[end]
@@ -78,7 +80,7 @@ function sample_surface(
         su = sqrt(rand(T))
         v = rand(T)
         c = (1 - su) * v1 + su * (1 - v) * v2 + su * v * v3
-        r_c = f * _spacing_value(T, spacing, c)
+        r_c = f * _spacing_value(T, h, c)
         if _bridson_separated(grid, pts, rs, c, r_c)
             push!(pts, c)
             push!(rs, r_c)
@@ -93,24 +95,23 @@ function sample_surface(
     length(pts) >= max_points &&
         @warn "Surface sampling truncated by max_points before saturation — the surface is under-sampled" max_points
 
-    len_unit = Unitful.unit(Meshes.to(first(Meshes.vertices(mesh)))[1])
-    sample_points = [Point((c .* len_unit)...) for c in pts]
+    sample_points = _points_with_unit(pts, lu)
     sample_normals = [@inbounds index.face[t] for t in tri_of]
     # Total-area-preserving shares, proportional to the local disk area.
     w = rs .^ 2
-    sample_areas = (total_area / sum(w)) .* w .* len_unit^2
+    sample_areas = (total_area / sum(w)) .* w .* lu^2
 
     return PointSurface(sample_points, sample_normals, sample_areas)
 end
 
 """
-    PointBoundary(mesh::SimpleMesh, spacing::AbstractSpacing; kwargs...)
+    PointBoundary(mesh::SimpleMesh, spacing; kwargs...)
 
 Create a `PointBoundary` by Poisson-disk sampling the mesh surface at the
 prescribed `spacing` (see [`sample_surface`](@ref) for the keywords), instead
 of taking the tessellation's face centers as `PointBoundary(mesh)` does.
 """
-function PointBoundary(mesh::SimpleMesh{𝔼{3}}, spacing::AbstractSpacing; kwargs...)
+function PointBoundary(mesh::SimpleMesh{𝔼{3}}, spacing::SpacingLike; kwargs...)
     surf = sample_surface(mesh, spacing; kwargs...)
     M = manifold(surf)
     C = crs(surf)

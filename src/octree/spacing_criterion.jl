@@ -13,7 +13,7 @@ Subdivides boxes where `h_box > alpha * h_spacing(center)`, ensuring the tree
 resolution is fine enough to properly represent the spacing function.
 
 # Fields
-- `spacing::S`: Spacing function object
+- `spacing::S`: Spacing, evaluated through `_spacing_value`
 - `alpha::T`: Subdivision aggressiveness factor
 - `absolute_min::T`: Absolute minimum box size (prevents infinite subdivision)
 
@@ -34,10 +34,6 @@ end
 function SpacingCriterion(spacing, diagonal::Real; alpha = 2, min_ratio = 1.0e-6)
     T = typeof(float(diagonal))
     return SpacingCriterion{T, typeof(spacing)}(spacing, T(alpha), T(diagonal) * T(min_ratio))
-end
-
-@inline function _spacing_value(::Type{T}, spacing, p::SVector{N, T}) where {N, T}
-    return T(ustrip(spacing(Point(p...))))
 end
 
 function should_subdivide(c::SpacingCriterion{T}, tree, box_idx) where {T}
@@ -93,6 +89,7 @@ function build_node_octree(
     node_tree = _node_tree_like(geo_tree)
 
     diagonal = norm(bbox_max - bbox_min)
+    spacing = _numeric_spacing(spacing, len_unit(geometry))
     criterion = SpacingCriterion(spacing, diagonal; alpha, min_ratio = node_min_ratio)
 
     _subdivide_node_octree!(node_tree, 1, criterion, geometry)

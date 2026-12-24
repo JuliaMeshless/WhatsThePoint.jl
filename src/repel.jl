@@ -11,9 +11,10 @@ domain are discarded (`isinside` filter). Returns a new cloud with `NoTopology`.
 
 Each iteration rebuilds the k-NN graph from the *current* positions, computes
 the repel force on every point, and moves it by the adaptive step
-`α_i = clamp(1/|F_i|, α_min, α_max)` scaled by the local spacing and capped at
-one spacing unit. Convergence is the force norm `max_i(|F_i|·s_i)`, which
-vanishes at equilibrium.
+`α_i·|F_i|` in units of the local spacing, with `α_i = clamp(1/|F_i|, α_min, α)`,
+capped at one spacing. Convergence is the largest force `max_i |F_i|`, which
+vanishes at equilibrium. Both are dimensionless, so a run does not depend on
+the length unit.
 
 # Keywords
 - `force_model = ClippedSpacingForce(β)`: force law, any
@@ -21,7 +22,8 @@ vanishes at equilibrium.
   beyond, so a cloud that already satisfies the Poisson-disk criterion is
   preserved rather than re-packed. `β = 0.2` feeds the default and is ignored
   when `force_model` is passed explicitly.
-- `α`, `α_min`: step-size bounds. Defaults: `α = 0.05·min(spacing)`, `α_min = α/100`.
+- `α = 0.05`, `α_min = α/100`: dimensionless step-size bounds — a point under unit
+  force moves `α` of its local spacing per iteration.
 - `k = 21`: neighborhood size.
 - `max_iters = 1000`, `tol = 1e-6`: iteration and convergence limits.
 - `cv_target = 0.0`: quality-based stop — end the relaxation once the movable
@@ -55,11 +57,11 @@ vanishes at equilibrium.
 """
 function repel(
         cloud::PointCloud{𝔼{N}, C},
-        spacing;
+        spacing::SpacingLike;
         β = 0.2,
         force_model::RepelForceModel = ClippedSpacingForce(β),
-        α = minimum(spacing.(to(cloud))) / 20,
-        α_min = α / 100,
+        α::Real = 0.05,
+        α_min::Real = α / 100,
         k = 21,
         max_iters = 1000,
         tol = 1.0e-6,
@@ -72,6 +74,7 @@ function repel(
         trace::Union{Nothing, AbstractVector{<:NamedTuple}} = nothing,
     ) where {N, C <: CRS}
     rebuild_every >= 1 || throw(ArgumentError("rebuild_every must be ≥ 1"))
+    spacing = _as_spacing(spacing)
     bnd_p = points(boundary(cloud))
     n_bnd = length(bnd_p)
     p = copy(volume(cloud).points)
@@ -82,7 +85,7 @@ function repel(
     conv = _relax!(
         p, p_old, snap, spacing, force_model, (id, xi, x_proposed) -> x_proposed;
         n_fixed = n_bnd, n_protected = n_bnd,
-        α_lo = ustrip(α_min), α_max = ustrip(α),
+        α_lo = α_min, α_max = α,
         k, max_iters, tol, rebuild_every, kick_after, stall_after, cv_target, trace,
     )
     isnothing(convergence) || append!(convergence, conv)
@@ -121,12 +124,12 @@ The returned boundary is a single surface named `:boundary` (use
 """
 function repel(
         cloud::PointCloud{𝔼{3}, C},
-        spacing,
+        spacing::SpacingLike,
         octree::TriangleOctree{TO};
         β = 0.2,
         force_model::RepelForceModel = ClippedSpacingForce(β),
-        α = minimum(spacing.(to(cloud))) / 20,
-        α_min = α / 100,
+        α::Real = 0.05,
+        α_min::Real = α / 100,
         k = 21,
         max_iters = 1000,
         tol = 1.0e-6,
@@ -140,13 +143,15 @@ function repel(
         trace::Union{Nothing, AbstractVector{<:NamedTuple}} = nothing,
     ) where {C <: CRS, TO}
     rebuild_every >= 1 || throw(ArgumentError("rebuild_every must be ≥ 1"))
+    spacing = _as_spacing(spacing)
     deposit_ratio >= 0 || throw(ArgumentError("deposit_ratio must be ≥ 0"))
     all_p = points(cloud)
     npoints = length(all_p)
     n_boundary = length(boundary(cloud))
     p, p_old, snap = copy(all_p), copy(all_p), copy(all_p)
 
-    len_unit = Unitful.unit(Meshes.to(first(all_p))[1])
+    len_unit = Unitful.unit(lentype(C))
+    _check_same_unit(octree, len_unit)
     offset_dist = TO(1.0e-6) * norm(octree.index.bbox_max - octree.index.bbox_min)
     tri_indices = zeros(Int, npoints)
     # Mutable membership: deposition converts volume points into boundary
@@ -170,7 +175,7 @@ function repel(
     conv = _relax!(
         p, p_old, snap, spacing, force_model, constrain;
         n_fixed = 0, n_protected = n_boundary,
-        α_lo = ustrip(α_min), α_max = ustrip(α),
+        α_lo = α_min, α_max = α,
         k, max_iters, tol, rebuild_every, kick_after, stall_after, cv_target,
         trace, deposit!,
     )
@@ -197,7 +202,7 @@ given, runs serially after each sweep. Kick targets prefer indices past
 quality-based stops: end when the movable points' d_NN/s CV (read off the
 sweep's nearest-neighbor data, no extra search) reaches the target, or has
 not improved for that many iterations. Returns the force-norm convergence
-history `max_i(|F_i|·s_i)` in the points' machine type `T`.
+history `max_i |F_i|` in the points' machine type `T`.
 """
 function _relax!(
         p, p_old, snap, spacing, force_model, constrain;
@@ -206,14 +211,14 @@ function _relax!(
     )
     n_move = length(p)
     kk = min(k, length(snap))
-    spacings = ustrip.(spacing.(snap))
-    len_unit = Unitful.unit(Meshes.to(first(snap))[1])
+    len_unit = Unitful.unit(lentype(first(snap)))
+    spacings = ustrip.(len_unit, spacing.(snap))
     # Raw-coordinate kd-tree queried via in-place knn! into task-local buffers:
     # the per-query allocations of the generic searchdists path were 66% of the
     # loop's allocations (the tree rebuild itself is only ~3% of its time).
     # Ref so the per-iteration rebuild does not rebind a captured variable
     # (OhMyThreads' tmap! rejects boxed closure captures).
-    coords = _raw_point.(snap)
+    coords = _raw_point.(snap, len_unit)
     T = eltype(eltype(coords))
     tree_ref = Ref(KDTree(coords))
     # knn! requires the distance buffer eltype to match the tree's own float
@@ -244,11 +249,11 @@ function _relax!(
         p_old .= p
         if (i - 1) % rebuild_every == 0
             @views snap[(n_fixed + 1):end] .= p
-            @views coords[(n_fixed + 1):end] .= _raw_point.(p)
+            @views coords[(n_fixed + 1):end] .= _raw_point.(p, len_unit)
             # For variable spacings the CV monitor and kick magnitude must see
             # the local target at each point's current position, not where it
             # started.
-            @views spacings[(n_fixed + 1):end] .= ustrip.(spacing.(p))
+            @views spacings[(n_fixed + 1):end] .= ustrip.(len_unit, spacing.(p))
             tree_ref[] = KDTree(coords)
         end
         # Jacobi-style sweep: every force is evaluated against the same frozen
@@ -256,8 +261,8 @@ function _relax!(
         tmap!(p, 1:n_move) do id
             xi = p_old[id]
             ids, dists = buffers[]
-            knn!(ids, dists, tree_ref[], _raw_point(xi), kk)
-            s = spacing(xi)
+            knn!(ids, dists, tree_ref[], _raw_point(xi, len_unit), kk)
+            s = uconvert(len_unit, spacing(xi))
 
             # Skip the point's own snapshot entry by index, not by position:
             # on a stale tree (rebuild_every > 1) the moved point is no longer
@@ -266,7 +271,7 @@ function _relax!(
             self = id + n_fixed
             nn_id[id] = 0
             nn_dist[id] = typemax(T)
-            repel_force = zero(_raw_point(xi))
+            repel_force = zero(_raw_point(xi, len_unit))
             @inbounds for j in 1:kk
                 ids[j] == self && continue
                 if nn_id[id] == 0
@@ -275,12 +280,17 @@ function _relax!(
                 end
                 xj = snap[ids[j]]
                 r = dists[j] * len_unit
-                repel_force += compute_force(force_model, r / s) *
+                # Both points of a pair must see the same separation: scaling by
+                # each one's own spacing pushes the coarse point harder than its
+                # fine neighbor, and a graded cloud drifts into its coarse region.
+                # The finer spacing is also the Poisson-disk criterion.
+                s_pair = min(ustrip(s), spacings[ids[j]]) * len_unit
+                repel_force += compute_force(force_model, r / s_pair) *
                     _safe_direction(xi, xj, r)
             end
 
             F_norm = norm(repel_force)
-            forces[id] = F_norm * ustrip(s)
+            forces[id] = F_norm
             # Adaptive per-point step, capped at one local spacing.
             α_i = clamp(inv(F_norm + oftype(F_norm, 1.0e-30)), αT_lo, αT_max)
             disp = Vec(s * α_i * repel_force)
@@ -332,7 +342,7 @@ function _relax!(
         end
         i += 1
     end
-    if i > max_iters
+    if i > max_iters && !isempty(conv)
         @warn "Node repel reached maximum iterations" max_iters convergence = conv[end]
     end
     return conv
@@ -341,13 +351,6 @@ end
 # ======================================================================
 # Per-iteration helpers
 # ======================================================================
-
-"""
-    _raw_point(pt) -> SVector
-
-Unitless coordinates of a point in its native machine type (dimension-generic).
-"""
-@inline _raw_point(pt) = ustrip.(Meshes.to(pt))
 
 """
     _safe_direction(xi, xj, r) -> Vec
@@ -359,7 +362,7 @@ function _safe_direction(xi, xj, r)
     if r > zero(r)
         return (xi - xj) / r
     end
-    d = randn(typeof(_raw_point(xi)))
+    d = randn(typeof(_raw_point(xi, unit(r))))
     return d / norm(d)
 end
 
@@ -427,7 +430,7 @@ function _maybe_kick!(
     a, b = pair.idx_a, pair.idx_b
     target = a > n_protected ? a : (b > n_protected ? b : (a > n_fixed ? a : b))
     s = spacings[target]
-    d = randn(typeof(_raw_point(p[target - n_fixed])))
+    d = randn(typeof(_raw_point(p[target - n_fixed], len_unit)))
     p[target - n_fixed] += Vec((s / 10) * (d / norm(d)) * len_unit)
     return (; pair = (a, b), rs = pair.r_over_s, count = 0), true
 end
@@ -451,12 +454,12 @@ function _constrain_octree(
     ) where {T}
     # Geometry queries run at the octree's machine type; results convert back
     # to the point's own machine type before a stored Point is built.
-    sv_proposed = _extract_vertex(T, x_proposed)
+    sv_proposed = _extract_vertex(T, x_proposed, len_unit)
     if is_bnd[id]
         sv, tri_idx = _project_to_boundary(sv_proposed, octree, offset_dist)
         if tri_idx == 0
             sv, tri_idx = _project_to_boundary(
-                _extract_vertex(T, xi), octree, offset_dist
+                _extract_vertex(T, xi, len_unit), octree, offset_dist
             )
         end
         tri_indices[id] = tri_idx
@@ -493,15 +496,15 @@ function _deposit_escaped!(
         escaped[id] = false
         is_bnd[id] && continue
         site, tri_idx = _project_to_boundary(
-            _extract_vertex(T, p[id]), octree, offset_dist
+            _extract_vertex(T, p[id], len_unit), octree, offset_dist
         )
         tri_idx == 0 && continue
         sitec = Tc.(site)
         site_pt = Point(sitec[1] * len_unit, sitec[2] * len_unit, sitec[3] * len_unit)
-        thr = deposit_ratio * ustrip(spacing(site_pt))
-        ids_near, _ = knn(tree, _raw_point(site_pt), kq)
+        thr = deposit_ratio * ustrip(len_unit, spacing(site_pt))
+        ids_near, _ = knn(tree, _raw_point(site_pt, len_unit), kq)
         occupied = any(
-            j -> j != id && is_bnd[j] && ustrip(norm(p[j] - site_pt)) < thr,
+            j -> j != id && is_bnd[j] && ustrip(len_unit, norm(p[j] - site_pt)) < thr,
             ids_near,
         )
         occupied && continue
@@ -547,7 +550,7 @@ Near-duplicate keep-mask plus the defect warning: the cull is a safety net, so
 any non-zero removal is surfaced.
 """
 function _cull(pts, spacing, ratio)
-    keep = _near_duplicate_keep_mask(pts, ustrip.(spacing.(pts)), ratio)
+    keep = _near_duplicate_keep_mask(pts, ustrip.(unit(lentype(first(pts))), spacing.(pts)), ratio)
     n_culled = count(!, keep)
     n_culled > 0 &&
         @warn "Cull removed $n_culled near-duplicate point(s) — repel left defects behind" cull_ratio = ratio
@@ -566,7 +569,7 @@ function _near_duplicate_keep_mask(pts, spacings, ratio)
     n = length(pts)
     keep = trues(n)
     (ratio <= 0 || n < 2) && return keep
-    len_unit = Unitful.unit(Meshes.to(first(pts))[1])
+    len_unit = Unitful.unit(lentype(first(pts)))
     method = BallSearch(pts, MetricBall(ratio * maximum(spacings) * len_unit))
     @inbounds for i in 1:n
         keep[i] || continue
