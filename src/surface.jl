@@ -1,7 +1,7 @@
 """
     abstract type AbstractSurface{M<:Manifold,C<:CRS} end
 
-A surface of a [PointSurface](@ref).
+A surface of a [`PointSurface`](@ref).
 """
 abstract type AbstractSurface{M <: Manifold, C <: CRS} <: Domain{M, C} end
 

@@ -3,7 +3,7 @@ using Unitful: m
 using GLMakie
 using GeoIO
 
-mesh = import_mesh("bunny.stl", m)
+mesh = import_mesh(joinpath(@__DIR__, "..", "docs", "src", "assets", "bunny.stl"), m)
 
 # Step 2: (Optional) Preprocess mesh with Meshes.jl
 # mesh = refine(mesh)

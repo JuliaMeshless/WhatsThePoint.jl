@@ -7,9 +7,9 @@
 # `max_points` is auto-estimated from the spacing integral.
 #
 # ----------------------------------------------------------------------------
-# RUN (from the repo root; bunny.stl already lives there):
+# RUN (from the repo root):
 #
-#     julia -t auto --project examples/octree_boundary_layer.jl
+#     julia -t auto --project=examples examples/octree_boundary_layer.jl
 #
 # `-t auto` uses all cores (generation is heavily threaded). First run pays a
 # one-time CairoMakie precompile; later runs are fast.
@@ -32,7 +32,7 @@ using Unitful: m, ustrip
 using NearestNeighbors: KDTree, knn
 using Printf
 using Statistics: median
-using CairoMakie   # already a WhatsThePoint dependency — activates plotting
+using CairoMakie   # activates plotting
 
 # ---- knobs: make it harder by lowering AT_WALL or raising the BULK/AT_WALL ratio ----
 const AT_WALL = 0.3m    # fine spacing at the wall
@@ -40,12 +40,11 @@ const BULK = 1.5m       # coarse spacing in the bulk  (5× wall:bulk ratio)
 const LAYER_THICKNESS = 12.0m   # boundary-layer depth (bunny is ~86 m across)
 const MAX_GROWTH = 0.15  # Lipschitz cap on |∇h| (0 disables); CFD growth ≈ 1.15
 const SAVE_VTK = true    # also write bunny_hard.vtu for ParaView
-const MESH_PATH = "bunny.stl"
+const MESH_PATH = joinpath(@__DIR__, "..", "docs", "src", "assets", "bunny.stl")
 # -------------------------------------------------------------------------------------
 
 isfile(MESH_PATH) || error(
-    "Mesh '$MESH_PATH' not found. Run this from the repo root (the bunny lives there), " *
-        "or point MESH_PATH at your own STL.",
+    "Mesh '$MESH_PATH' not found — point MESH_PATH at your own STL.",
 )
 
 # A quick spacing sanity check before committing to a long run (the "step 0"):
@@ -53,7 +52,7 @@ suggest_spacing(MESH_PATH, m; name = MESH_PATH)
 println()
 
 println("Loading mesh...")
-@time@time mesh = import_mesh(MESH_PATH, m)
+@time mesh = import_mesh(MESH_PATH, m)
 println("Mesh: $(nelements(mesh)) triangles\n")
 
 # Boundary-layer spacing keyed on the imported boundary points (KDTree-accelerated).
@@ -87,7 +86,7 @@ h_min = ustrip(minimum(spacing.(WhatsThePoint.points(cloud))))
 # neighbour. The gradient limiter should keep this well below the raw value.
 let pts = [Float64.(ustrip.(Meshes.to(p))) for p in WhatsThePoint.points(cloud)]
     tree = KDTree(pts)
-    idxs, dists = knn(tree, pts, 2, true)
+    idxs, dists = knn(tree, pts, 2)
     dnn = [d[2] for d in dists]
     worst = maximum(
         max(dnn[i] / dnn[idxs[i][2]], dnn[idxs[i][2]] / dnn[i]) for i in eachindex(pts)

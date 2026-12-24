@@ -256,7 +256,7 @@ end
     function max_neighbor_dnn_ratio(cloud)
         pts = [Float64.(ustrip.(Meshes.to(p))) for p in points(cloud)]
         tree = KDTree(pts)
-        idxs, dists = knn(tree, pts, 2, true)
+        idxs, dists = knn(tree, pts, 2)
         dnn = [d[2] for d in dists]
         return maximum(
             max(dnn[i] / dnn[idxs[i][2]], dnn[idxs[i][2]] / dnn[i]) for i in eachindex(pts)

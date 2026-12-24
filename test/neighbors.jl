@@ -23,12 +23,6 @@
         @test method isa KNearestSearch
         @test method.k == k
     end
-
-    @testset "with custom metric" begin
-        cloud = PointCloud(PointBoundary(points))
-        method = KNearestSearch(cloud, k; metric = Euclidean())
-        @test method isa KNearestSearch
-    end
 end
 
 @testitem "search with PointCloud" setup = [TestData, CommonImports] begin

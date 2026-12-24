@@ -683,7 +683,7 @@ function _gradient_limit_field(
     centers = [box_center(node_tree, idx) for idx in leaves]
     kk = min(k, n)
     tree = KDTree(centers)
-    idxs, dists = knn(tree, centers, kk, true)
+    idxs, dists = knn(tree, centers, kk)
 
     # Double-buffered: `h`/`hnew` are mutated in place and never rebound, so the
     # `tmap!` closure's capture of `h` is not boxed (a rebound capture trips
