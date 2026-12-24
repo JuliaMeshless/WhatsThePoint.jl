@@ -34,6 +34,8 @@ function Base.iterate(vol::PointVolume, state = 1)
 end
 Base.isempty(vol::PointVolume) = isempty(vol.points)
 Base.parent(vol::PointVolume) = vol.points
+Base.copy(vol::PointVolume) = PointVolume(copy(vol.points), copy(topology(vol)))
+Meshes.element(vol::PointVolume, i::Int) = vol[i]
 
 """
     filter(f::Function, vol::PointVolume)
@@ -98,7 +100,7 @@ function set_topology(vol::PointVolume, ::Type{KNNTopology}, k::Int)
     pts = points(vol)
     adj = _build_knn_neighbors(pts, k)
     topo = KNNTopology(adj, k)
-    return PointVolume(vol.points; topology = topo)
+    return PointVolume(copy(vol.points); topology = topo)
 end
 
 """
@@ -110,7 +112,7 @@ function set_topology(vol::PointVolume, ::Type{RadiusTopology}, radius)
     pts = points(vol)
     adj = _build_radius_neighbors(pts, radius)
     topo = RadiusTopology(adj, radius)
-    return PointVolume(vol.points; topology = topo)
+    return PointVolume(copy(vol.points); topology = topo)
 end
 
 """

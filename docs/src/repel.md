@@ -29,7 +29,7 @@ octree = TriangleOctree(import_mesh("model.stl", u"m"); classify_leaves=true)
 cloud = repel(cloud, spacing, octree; β=0.2, max_iters=1000)
 ```
 
-All points (boundary and volume) participate in repulsion. Escaped points are projected back to the nearest mesh triangle, so no points are lost. The boundary is returned as a single unified surface named `:boundary` — use `split_surface!` to re-establish surface distinctions.
+All points (boundary and volume) participate in repulsion. Escaped points are projected back to the nearest mesh triangle, so no points are lost. Boundary points stay with their named surfaces.
 
 ### Convergence history
 

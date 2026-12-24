@@ -280,3 +280,13 @@ end
     vol = PointVolume([Point(0.5, 0.5, 0.5)])
     @test_throws ArgumentError PointCloud(bnd, vol, NoTopology())
 end
+
+@testitem "clouds work as Meshes domains" setup = [CommonImports] begin
+    pts = [Point(rand(3)...) for _ in 1:20]
+    cloud = PointCloud(PointBoundary(pts), PointVolume([Point(0.5, 0.5, 0.5)]))
+    @test Meshes.element(cloud, 21) == Point(0.5, 0.5, 0.5)
+    @test view(cloud, 20:21)[2] == Point(0.5, 0.5, 0.5)
+    @test centroid(cloud) ≈ centroid(points(cloud))
+    twin = copy(cloud)
+    @test twin == cloud && hash(twin) == hash(cloud)
+end

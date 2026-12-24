@@ -90,6 +90,8 @@ function PointSurface(filepath::AbstractString, unit::Unitful.Units; topology = 
 end
 
 Base.parent(surf::PointSurface) = surf.geoms
+Base.copy(surf::PointSurface) = PointSurface(copy(parent(surf)), copy(topology(surf)))
+Meshes.element(surf::PointSurface, i::Int) = surf[i]
 Base.firstindex(::PointSurface) = 1
 Base.lastindex(surf::PointSurface) = length(surf)
 Base.getindex(surf::PointSurface, index::Int) = getindex(parent(surf), index)
@@ -168,12 +170,7 @@ function set_topology(surf::PointSurface, ::Type{KNNTopology}, k::Int)
     pts = points(surf)
     adj = _build_knn_neighbors(pts, k)
     topo = KNNTopology(adj, k)
-    return PointSurface(
-        points(surf),
-        normal(surf),
-        area(surf);
-        topology = topo,
-    )
+    return PointSurface(copy(parent(surf)), topo)
 end
 
 """
@@ -185,12 +182,7 @@ function set_topology(surf::PointSurface, ::Type{RadiusTopology}, radius)
     pts = points(surf)
     adj = _build_radius_neighbors(pts, radius)
     topo = RadiusTopology(adj, radius)
-    return PointSurface(
-        points(surf),
-        normal(surf),
-        area(surf);
-        topology = topo,
-    )
+    return PointSurface(copy(parent(surf)), topo)
 end
 
 """

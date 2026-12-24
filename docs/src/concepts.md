@@ -47,10 +47,10 @@ cloud2 = set_topology(cloud, KNNTopology, 21)
 cloud3 = repel(cloud2, spacing)
 ```
 
-This design ensures compatibility with automatic differentiation frameworks and prevents stale state — if points move, the old topology object simply isn't used.
+The new cloud shares nothing mutable with the old one, so changing either never affects the other. If points move, the old topology simply isn't carried over. `copy` gives an independent duplicate when you need one.
 
 **Exceptions — mutating operations (indicated by `!` suffix):**
-- `split_surface!` and `combine_surfaces!` mutate a `PointBoundary`'s internal surface dictionary. These reorganize existing surfaces without changing any point data.
+- `split_surface!` and `combine_surfaces!` regroup the points of a `PointBoundary` or `PointCloud` into other named surfaces. Point positions don't change, but their order does, so a cloud's topology is rebuilt to match. Call them on the cloud itself; on `boundary(cloud)` they cannot see the topology.
 - `rebuild_topology!` recomputes connectivity data in place for mutable topology types (`KNNTopology`, `RadiusTopology`), avoiding reallocation when only the spatial index needs refreshing.
 - `orient_normals!` and `update_normals!` mutate normal vectors in place for efficiency, since normal arrays can be large and reorientation is a pure numerical update.
 

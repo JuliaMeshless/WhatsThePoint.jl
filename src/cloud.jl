@@ -20,7 +20,7 @@ end
 
 function PointCloud(boundary::PointBoundary{M, C}) where {M, C}
     vol = PointVolume{M, C}()
-    return PointCloud(deepcopy(boundary), vol, NoTopology())
+    return PointCloud(copy(boundary), vol, NoTopology())
 end
 
 PointCloud(filepath::AbstractString, unit::Unitful.Units) = PointCloud(PointBoundary(filepath, unit))
@@ -56,6 +56,14 @@ function PointCloud(
     return PointCloud(bnd, vol, topo)
 end
 
+"""
+    copy(x::Union{PointCloud, PointBoundary, PointSurface, PointVolume})
+
+Independent copy: changing the surfaces, normals or topology of one leaves the other alone.
+"""
+Base.copy(cloud::PointCloud) =
+    PointCloud(copy(boundary(cloud)), copy(volume(cloud)), copy(topology(cloud)))
+
 # --- mactype promotion helpers ---
 
 @inline _promote_mactype_point(p::Point, ::Type{T}) where {T} = Point((T.(to(p)))...)
@@ -83,6 +91,12 @@ end
 
 Base.length(cloud::PointCloud) = length(boundary(cloud)) + length(volume(cloud))
 Base.size(cloud::PointCloud) = (length(cloud),)
+Meshes.element(cloud::PointCloud, i::Int) = cloud[i]
+Meshes.centroid(cloud::PointCloud) = centroid(points(cloud))
+
+# `==` is inherited from `Meshes.Domain` and compares the points alone.
+Base.hash(x::Union{PointCloud, PointBoundary, PointVolume}, h::UInt) = hash(collect(points(x)), h)
+Base.hash(surf::PointSurface, h::UInt) = hash(collect(parent(surf)), h)
 Base.getindex(cloud::PointCloud, name::Symbol) = boundary(cloud)[name]
 function Base.setindex!(cloud::PointCloud, surf::PointSurface, name::Symbol)
     boundary(cloud)[name] = surf
@@ -200,7 +214,7 @@ function set_topology(cloud::PointCloud, ::Type{KNNTopology}, k::Int)
     pts = points(cloud)
     adj = _build_knn_neighbors(pts, k)
     topo = KNNTopology(adj, k)
-    return PointCloud(boundary(cloud), volume(cloud), topo)
+    return PointCloud(copy(boundary(cloud)), copy(volume(cloud)), topo)
 end
 
 """
@@ -212,7 +226,7 @@ function set_topology(cloud::PointCloud, ::Type{RadiusTopology}, radius)
     pts = points(cloud)
     adj = _build_radius_neighbors(pts, radius)
     topo = RadiusTopology(adj, radius)
-    return PointCloud(boundary(cloud), volume(cloud), topo)
+    return PointCloud(copy(boundary(cloud)), copy(volume(cloud)), topo)
 end
 
 """
