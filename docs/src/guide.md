@@ -12,7 +12,7 @@ Mesh files carry no unit metadata — the coordinates are just numbers, and CAD 
 
 ```julia
 using WhatsThePoint
-using Unitful: mm
+using Unitful: mm, °
 
 geometry_info("intake.stl")
 # ─── intake.stl ───
@@ -28,11 +28,11 @@ The unit *reinterprets* the stored numbers — no conversion happens. When the m
 ```julia
 mesh = import_mesh("model.stl", mm)
 boundary = PointBoundary(mesh)
-octree = TriangleOctree(mesh; classify_leaves=true)
+octree = TriangleOctree(mesh)
 ```
 
 !!! note "Face centers, not vertices"
-    When importing a mesh, WhatsThePoint uses **face centers** as boundary points rather than mesh vertices. Each face becomes a [`SurfaceElement`](@ref) storing its center point, outward normal, and area. This gives a more uniform boundary representation than raw vertices.
+    When importing a mesh, WhatsThePoint uses **face centers** as boundary points rather than mesh vertices. Each face becomes a [`SurfaceElement`](@ref) storing its center point, outward normal, and area. Normals follow the winding of the faces, not whatever the file stores.
 
 To place boundary points at a spacing *you* choose instead of the one the tessellation dictates, Poisson-disk sample the surface:
 
@@ -50,8 +50,8 @@ This throws darts on the continuous triangle surface (see [`sample_surface`](@re
 length(boundary)
 
 # Access named surfaces
-names(boundary)              # surface names
-surf = surfaces(boundary)[1] # first surface
+names(boundary)              # surface names, e.g. [:surface1]
+surf = boundary[:surface1]   # one of them
 
 # Surface element data
 points(surf)   # point coordinates
@@ -93,7 +93,7 @@ Generate volume points from a boundary using `discretize`. The algorithm choice 
 Before committing to a spacing, probe the geometry:
 
 ```julia
-g = suggest_spacing("model.stl", u"m")   # extent, volume, h_ceiling / h_baseline / h_fine
+g = suggest_spacing("model.stl", mm)   # extent, volume, h_ceiling / h_baseline / h_fine
 spacing = ConstantSpacing(g.h_baseline)
 ```
 
@@ -106,19 +106,27 @@ spacing = ConstantSpacing(1mm)
 cloud = discretize(boundary, spacing; alg=SlakKosec())
 
 # VanDerSandeFornberg — grid projection with sphere packing
-cloud = discretize(boundary, spacing; alg=VanDerSandeFornberg(), max_points=100_000)
+cloud = discretize(boundary, spacing; alg=VanDerSandeFornberg())
 
 # Orthtree — spacing-driven adaptive fill with a global graded Poisson-disk front
-mesh = import_mesh("model.stl", u"m")
-bl_spacing = BoundaryLayerSpacing(points(boundary); at_wall=0.6m, bulk=4.0m, layer_thickness=8.0m)
+mesh = import_mesh("model.stl", mm)
+bl_spacing = BoundaryLayerSpacing(boundary; at_wall=0.6mm, bulk=4.0mm, layer_thickness=8.0mm)
 cloud = discretize(boundary, bl_spacing; alg=Orthtree(mesh))
 ```
 
-`SlakKosec` can also accept a `TriangleOctree` for accelerated point-in-volume queries:
+Give `SlakKosec` a `TriangleOctree` whenever you have the mesh. It is faster, and exact near the wall, where the default inside test is not:
 
 ```julia
-octree = TriangleOctree(mesh; min_ratio=1e-6)
+octree = TriangleOctree(mesh)
 cloud = discretize(boundary, spacing; alg=SlakKosec(octree))
+```
+
+The fills are random. Pass a generator to repeat one exactly:
+
+```julia
+using Random: Xoshiro
+
+cloud = discretize(boundary, spacing; alg=Orthtree(octree), rng=Xoshiro(1))
 ```
 
 ### 2D Algorithms

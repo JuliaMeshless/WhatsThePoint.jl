@@ -25,7 +25,7 @@ Only volume (interior) points move. Boundary points remain fixed. Any volume poi
 ### Boundary-aware (with `TriangleOctree`, 3D only)
 
 ```julia
-octree = TriangleOctree(import_mesh("model.stl", u"m"); classify_leaves=true)
+octree = TriangleOctree(import_mesh("model.stl", u"m"))
 cloud = repel(cloud, spacing, octree; β=0.2, max_iters=1000)
 ```
 
@@ -121,9 +121,9 @@ forces cancel the weaker default core. `γ = 2` recovers
 
 ## Tuning Guide
 
-- **`β` (repulsion strength):** Values in the range 0.1–0.5 work well for most problems. Smaller values give gentler repulsion (slower convergence, more stable). Larger values produce stronger forces (faster convergence, risk of oscillation).
+- **`β` (repulsion strength):** Values in the range 0.1–0.5 work well for most problems. It softens the force at close range: smaller values push close pairs apart harder, larger values are gentler.
 - **`k` (neighbor count):** Should roughly match the stencil size your meshless solver will use. Too small and points only feel local pressure; too large and the computation slows without benefit.
-- **`α` (step size):** The default (5% of minimum spacing) is conservative. Increase for faster convergence on well-behaved geometries; decrease if points escape the domain.
+- **`α` (step size):** The default (a point under unit force moves 5% of its local spacing) is conservative. From about 0.2 on, points start to escape the domain. Increase for faster convergence on well-behaved geometries; decrease if points escape.
 - **`max_iters`:** 1000 is usually sufficient. Check the convergence vector to see if more iterations are needed.
 
 ## Algorithm Details
@@ -134,19 +134,20 @@ Each iteration:
    `rebuild_every` iterations)
 2. For each point, compute a force from its `k` neighbors using the chosen
    [`RepelForceModel`](@ref). See [Force Models](#Force-Models) above for the
-   available laws.
+   available laws. The distance to a neighbor is measured in the finer of the
+   two points' spacings, so that graded clouds stay graded.
 3. Move each point by an adaptive step `α_i = clamp(1/|F_i|, α_min, α)` scaled
    by the local spacing and capped at one spacing unit
 4. Constrain points to the domain:
-   - **Without octree:** points pushed outside are reverted (and filtered at the end via `isinside`)
+   - **Without octree:** points pushed outside are filtered out at the end via `isinside`
    - **With octree:** boundary points are re-projected onto the mesh; escaped volume points revert, or convert into boundary points when `deposit_ratio > 0`
-5. Record the force norm `max_i(|F_i|·s_i)` as the convergence metric, and
+5. Record the force norm `max_i |F_i|` as the convergence metric, and
    check the stopping criteria: `tol` on the force norm, `cv_target` /
    `stall_after` on the d_NN/spacing coefficient of variation
 
 ## Convergence Monitoring
 
-The convergence vector records the force norm `max_i(|F_i|·s_i)` at each iteration:
+The convergence vector records the force norm `max_i |F_i|` at each iteration:
 
 ```julia
 conv = Float64[]
