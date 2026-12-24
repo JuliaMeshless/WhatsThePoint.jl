@@ -86,7 +86,7 @@ h_min = ustrip(minimum(spacing.(WhatsThePoint.points(cloud))))
 # neighbour. The gradient limiter should keep this well below the raw value.
 let pts = [Float64.(ustrip.(Meshes.to(p))) for p in WhatsThePoint.points(cloud)]
     tree = KDTree(pts)
-    idxs, dists = knn(tree, pts, 2, true)
+    idxs, dists = knn(tree, pts, 2)
     dnn = [d[2] for d in dists]
     worst = maximum(
         max(dnn[i] / dnn[idxs[i][2]], dnn[idxs[i][2]] / dnn[i]) for i in eachindex(pts)
