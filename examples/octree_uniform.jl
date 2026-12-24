@@ -3,7 +3,7 @@ using GLMakie
 using GeoIO
 using Unitful: m
 
-mesh = import_mesh("bunny.stl", m)
+mesh = import_mesh(joinpath(@__DIR__, "..", "docs", "src", "assets", "bunny.stl"), m)
 boundary = PointBoundary(mesh)
 
 # Orthtree with uniform spacing (simple, fast)

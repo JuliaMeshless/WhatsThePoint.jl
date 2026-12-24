@@ -10,7 +10,7 @@
 # ----------------------------------------------------------------------------
 # RUN (from the repo root):
 #
-#     julia --project examples/octree_quadtree_2d.jl
+#     julia --project=examples examples/octree_quadtree_2d.jl
 #
 # First run pays a one-time CairoMakie precompile; later runs are fast.
 #
@@ -25,7 +25,7 @@
 
 using WhatsThePoint
 using Unitful: m, ustrip
-using CairoMakie   # already a WhatsThePoint dependency — activates plotting
+using CairoMakie   # activates plotting
 
 # ---- knobs ----
 const H_WALL = 0.035    # spacing at the boundary
