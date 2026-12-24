@@ -23,11 +23,11 @@ function _discretize_volume(
     xmax, _ = to(bbox.max)
     dx = (xmax - xmin) / (ninit - 1)
     b = boundary(cloud)
-    r = spacing()
+    r = uconvert(Unitful.unit(lentype(C)), spacing())
 
     x = xmin:dx:xmax
 
-    heights = rand(length(x)) * spacing(b[1]) * 0.01 .+ bbox.min.coords.y
+    heights = rand(length(x)) * r * 0.01 .+ bbox.min.coords.y
     pdp = Point.(x, heights)
     _, current_id = findmin(heights)
     p = pdp[current_id]

@@ -1,3 +1,12 @@
+"""
+    _raw_point(p::Point, len_unit) -> SVector
+
+Coordinates of `p` as bare numbers in `len_unit`, in the point's machine type.
+"""
+@inline _raw_point(p::Point, len_unit::Unitful.Units) = _raw_coords(to(p), len_unit)
+@inline _raw_coords(v::StaticVector{N}, len_unit) where {N} =
+    SVector(ntuple(d -> ustrip(len_unit, v[d]), Val(N)))
+
 function ranges_from_permutation(permutations::AbstractVector)
     num_elems = length.(permutations)
     # use cumsum here

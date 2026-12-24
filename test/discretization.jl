@@ -14,7 +14,7 @@ end
     near = spacing(Point(0.1, 0.0, 0.0))
     far = spacing(Point(100.0, 0.0, 0.0))
     @test near < far
-    @test near >= 1.0m
+    @test spacing(points[1]) ≈ 1.0m
     @test far <= 10.0m
 end
 
@@ -179,11 +179,9 @@ end
 end
 
 @testitem "LogLike spacing" setup = [CommonImports] begin
-    # Test LogLike spacing type with small boundary (LogLike is O(n) per query)
     points = [Point(0.0, 0.0, 0.0), Point(10.0, 0.0, 0.0)]
     cloud = PointCloud(PointBoundary(points))
 
-    # Create LogLike spacing (growth_rate = 1.5, NOT 2.0 which gives constant spacing)
     spacing = WhatsThePoint.LogLike(cloud, 0.5m, 1.5)
 
     # Test spacing evaluation
@@ -196,6 +194,17 @@ end
     near_point = Point(0.1, 0.0, 0.0)  # Very close to first boundary point
     far_point = Point(5.0, 0.0, 0.0)   # Midpoint between boundary points
     @test spacing(near_point) < spacing(far_point)
+
+    # base_size is what the boundary itself gets, and `bulk` caps the growth.
+    @test spacing(points[1]) ≈ 0.5m
+    @test spacing(far_point) ≈ 0.5m + 0.5 * 5.0m
+    @test WhatsThePoint.LogLike(cloud, 0.5m, 1.5; bulk = 2.0m)(far_point) ≈ 2.0m
+
+    # Distances are to the boundary, not to volume points a first pass added.
+    filled = PointCloud(PointBoundary(points), PointVolume([test_point]))
+    @test WhatsThePoint.LogLike(filled, 0.5m, 1.5)(test_point) ≈ spacing(test_point)
+
+    @test_throws ArgumentError WhatsThePoint.LogLike(cloud, 0.5m, 1.0)
 end
 
 @testitem "BoundaryLayerSpacing validation" setup = [TestData, CommonImports] begin

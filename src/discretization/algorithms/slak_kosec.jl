@@ -60,11 +60,8 @@ struct SlakKosec{O <: Union{Nothing, TriangleOctree}} <: AbstractNodeGenerationA
     n::Int
     octree::O
 end
-SlakKosec(n::Int = 10) = SlakKosec{Nothing}(n, nothing)
-SlakKosec(octree::TriangleOctree{T}) where {T} =
-    SlakKosec{TriangleOctree{T}}(10, octree)
-SlakKosec(n::Int, octree::TriangleOctree{T}) where {T} =
-    SlakKosec{TriangleOctree{T}}(n, octree)
+SlakKosec(n::Int = 10) = SlakKosec(n, nothing)
+SlakKosec(octree::TriangleOctree) = SlakKosec(10, octree)
 
 _check_inside(c::Point{𝔼{3}}, ::PointCloud, octree::TriangleOctree) = isinside(c, octree)
 _check_inside(c::Point{𝔼{3}}, cloud::PointCloud{𝔼{3}}, ::Nothing) = isinside(c, cloud)

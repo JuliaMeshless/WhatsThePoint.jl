@@ -346,7 +346,7 @@ end
     using Random
     Random.seed!(606)
 
-    # Test with BoundaryLayerSpacing (exercises _extract_min_spacing)
+    # Test with BoundaryLayerSpacing (exercises minimum_spacing)
     mesh = OctreeTestData.unit_cube_mesh()
     bnd = PointBoundary(mesh)
     spacing = BoundaryLayerSpacing(

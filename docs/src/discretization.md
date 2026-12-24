@@ -121,7 +121,7 @@ Variable spacing specifically designed for boundary-layer refinement.
 
 ```julia
 spacing = BoundaryLayerSpacing(
-	points(boundary);
+	boundary;
 	at_wall=0.6m,
 	bulk=4.0m,
 	layer_thickness=8.0m,
@@ -132,33 +132,34 @@ spacing = BoundaryLayerSpacing(
 - `bulk` controls the largest spacing far from the boundary.
 - `layer_thickness` sets how fast spacing transitions from wall to bulk.
 
-`boundary_points` must be non-empty; distance queries are KDTree-accelerated. Works especially well with [`Orthtree`](@ref).
+Distance queries are KDTree-accelerated. Works especially well with [`Orthtree`](@ref).
 
 ### LogLike
 
-Variable spacing that is denser near the boundary and coarser in the interior. Uses a logarithmic-like growth function:
+Variable spacing that starts fine at the boundary and grows by a constant ratio from one layer of nodes to the next:
 
 ```julia
-spacing = LogLike(cloud, base_size, growth_rate)
+spacing = LogLike(boundary, 0.5mm, 1.2; bulk=3mm)
 ```
 
-- `cloud` — An existing `PointCloud`. LogLike uses the cloud's boundary points to compute distances, so you must first create a cloud with `ConstantSpacing`, then use `LogLike` for a second-pass refinement.
-- `base_size` — Spacing at the boundary surface.
-- `growth_rate` — Rate at which spacing increases away from the boundary. Values > 1 create coarser interior points.
+- `boundary` — a `PointBoundary`, a `PointCloud` (its boundary is used), or a vector of points.
+- `base_size` — spacing at the boundary surface.
+- `growth_rate` — ratio between the spacings of neighbouring layers, greater than 1.
+- `bulk` — optional upper limit on the spacing.
 
-The spacing at a point is computed as `base_size * x / (a + x)` where `x` is the distance to the nearest boundary point.
+The spacing at a distance `d` from the boundary is `base_size + (growth_rate - 1) * d`. Spacing that is linear in distance is exactly what makes each layer `growth_rate` times thicker than the last, so the number of layers grows only with the logarithm of the distance covered.
 
 Works with `SlakKosec` and `Orthtree`.
 
-**Typical workflow:**
-```julia
-# First pass with uniform spacing
-cloud = discretize(boundary, ConstantSpacing(1mm); alg=Orthtree(mesh))
+### Units and custom spacings
 
-# Second pass with variable spacing
-spacing = LogLike(cloud, 0.5mm, 1.2)
-cloud = discretize(boundary, spacing; alg=Orthtree(mesh))
+`discretize`, `repel`, `sample_surface` and the metrics all accept a bare length (`1mm`), an `AbstractSpacing`, or a function of position. The spacing's unit does not have to match the geometry's; it is converted.
+
+```julia
+cloud = discretize(boundary, p -> 0.5mm + 0.1 * norm(to(p)); alg=Orthtree(mesh))
 ```
+
+A subtype of [`AbstractSpacing`](@ref) needs one method, `(s::MySpacing)(p::Point)`, returning a length. Also defining `WhatsThePoint.minimum_spacing(s::MySpacing)` lets `Orthtree` size its node tree from the finest spacing.
 
 ## References
 

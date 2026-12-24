@@ -14,12 +14,13 @@ Fields (all canonical — no derived cache):
   keyed by exact coordinates — the sign-exact feature normals for
   signed-distance queries.
 - `bbox_min`/`bbox_max`: mesh bounding box (computed once at construction).
-- `len_unit`: the unit stripped from mesh coordinates, re-attached at exits.
+- `len_unit`: the unit the bare coordinates are in. Incoming points and spacings are
+  converted to it, and outgoing points are labelled with it.
 
 This struct is self-sufficient: nothing in the package carries a
 `SimpleMesh` reference after `TriangleIndex(T, mesh)` runs.
 """
-struct TriangleIndex{T <: Real}
+struct TriangleIndex{T <: Real, U <: Unitful.Units}
     vertices::Vector{SVector{3, T}}
     triangles::Vector{NTuple{3, Int32}}
     face::Vector{SVector{3, T}}
@@ -27,7 +28,7 @@ struct TriangleIndex{T <: Real}
     vertex::Dict{SVector{3, T}, SVector{3, T}}
     bbox_min::SVector{3, T}
     bbox_max::SVector{3, T}
-    len_unit::Unitful.Units
+    len_unit::U
 end
 
 """
@@ -43,6 +44,7 @@ Seam contract — what an implementation provides (the accessors have
 field-backed defaults covering the standard `tree`/`leaf_classification`
 layout):
 - `geometry_tree(g)`            → the index's spatial subdivision tree
+- `len_unit(g)`                 → length unit of the index's bare coordinates
 - `leaf_classes(g)`             → per-leaf classification cache, or `nothing`
 - `_signed_distance(g, p)`      → signed distance to the boundary (negative inside)
 - `domain_bounds(g)`            → `(min, max)::NTuple{2,SVector{N,T}}`
@@ -57,6 +59,9 @@ abstract type AbstractGeometryIndex{M <: Manifold} end
 
 "Spatial subdivision tree of a geometry index."
 geometry_tree(g::AbstractGeometryIndex) = g.tree
+
+"Length unit of the bare coordinates a geometry index stores."
+len_unit(g::AbstractGeometryIndex) = g.index.len_unit
 
 "Per-leaf classification cache of a geometry index (`nothing` if not built)."
 leaf_classes(g::AbstractGeometryIndex) = g.leaf_classification
@@ -104,7 +109,7 @@ end
 
 function isinside(point::Point{𝔼{N}}, g::AbstractGeometryIndex{𝔼{N}}) where {N}
     bbox_min, _ = domain_bounds(g)
-    return isinside(_extract_vertex(eltype(bbox_min), point), g)
+    return isinside(_extract_vertex(eltype(bbox_min), point, len_unit(g)), g)
 end
 
 function isinside(
@@ -119,9 +124,9 @@ Octree spatial index for triangle mesh queries. Accelerates isinside(),
 signed distance, etc. Carries the mesh as a `TriangleIndex{T}` — no
 `SimpleMesh` reference, no Meshes.jl in the runtime.
 """
-struct TriangleOctree{T <: Real} <: AbstractGeometryIndex{𝔼{3}}
+struct TriangleOctree{T <: Real, U <: Unitful.Units} <: AbstractGeometryIndex{𝔼{3}}
     tree::SpatialOctree{Int, T}
-    index::TriangleIndex{T}
+    index::TriangleIndex{T, U}
     leaf_classification::Union{Nothing, Vector{Int8}}
 end
 
@@ -202,10 +207,9 @@ const NearestTriangleState{T} = NearestElementState{3, T}
 NearestTriangleState{T}(point::SVector{3, T}) where {T <: Real} =
     NearestElementState{3, T}(typemax(T), 0, point, FEATURE_FACE)
 
-@inline function _extract_vertex(::Type{T}, vert) where {T}
-    coords = Meshes.to(vert)
-    return SVector{3, T}(ustrip(coords[1]), ustrip(coords[2]), ustrip(coords[3]))
-end
+"Bare coordinates of a point in `len_unit`, converted to machine type `T`."
+@inline _extract_vertex(::Type{T}, p::Point, len_unit::Unitful.Units) where {T} =
+    T.(_raw_point(p, len_unit))
 
 @inline function _get_triangle_vertices(index::TriangleIndex, tri_idx::Int)
     t = @inbounds index.triangles[tri_idx]
@@ -219,10 +223,11 @@ end
 num_triangles(index::TriangleIndex) = length(index.triangles)
 
 function TriangleIndex(::Type{T}, mesh::SimpleMesh) where {T <: Real}
+    len_unit = Unitful.unit(Meshes.lentype(mesh))
     verts = Meshes.vertices(mesh)
     vertices = Vector{SVector{3, T}}(undef, length(verts))
     @inbounds for i in eachindex(verts)
-        vertices[i] = _extract_vertex(T, verts[i])
+        vertices[i] = _extract_vertex(T, verts[i], len_unit)
     end
 
     n = Meshes.nelements(mesh)
@@ -270,8 +275,7 @@ function TriangleIndex(::Type{T}, mesh::SimpleMesh) where {T <: Real}
 
     bbox_min, bbox_max = _compute_bbox_raw(vertices)
 
-    len_unit = Unitful.unit(Meshes.lentype(mesh))
-    return TriangleIndex{T}(vertices, triangles, face, edge, vertex, bbox_min, bbox_max, len_unit)
+    return TriangleIndex(vertices, triangles, face, edge, vertex, bbox_min, bbox_max, len_unit)
 end
 
 # Bounding box from raw vertices (used at construction time before the
@@ -479,7 +483,7 @@ function TriangleOctree(
     )
     classification = classify_leaves ? _classify_leaves(tree, index) : nothing
 
-    return TriangleOctree{T}(tree, index, classification)
+    return TriangleOctree(tree, index, classification)
 end
 
 # Geometry-driven subdivision recursion, generic over the geometry index —
@@ -552,9 +556,9 @@ end
 
 # Callable struct (not a closure) so the per-query traversal stays
 # allocation-free; see `_nearest_element_tree!`.
-struct _TriangleUpdater{T <: Real}
+struct _TriangleUpdater{T <: Real, I <: TriangleIndex{T}}
     point::SVector{3, T}
-    index::TriangleIndex{T}
+    index::I
     state::NearestElementState{3, T}
 end
 

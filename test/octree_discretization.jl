@@ -7,11 +7,11 @@
     @test_throws ArgumentError Orthtree(mesh; alpha = 0.0)
 end
 
-@testitem "_extract_min_spacing methods" setup = [CommonImports, OctreeTestData] begin
-    using WhatsThePoint: _extract_min_spacing, AbstractSpacing
+@testitem "minimum_spacing methods" setup = [CommonImports, OctreeTestData] begin
+    using WhatsThePoint: minimum_spacing, AbstractSpacing
 
     # ConstantSpacing
-    @test _extract_min_spacing(ConstantSpacing(2.5m)) ≈ 2.5
+    @test minimum_spacing(ConstantSpacing(2.5m)) ≈ 2.5m
 
     # BoundaryLayerSpacing
     mesh = OctreeTestData.unit_cube_mesh()
@@ -22,11 +22,11 @@ end
         bulk = 3.0m,
         layer_thickness = 1.5m,
     )
-    @test _extract_min_spacing(bls) ≈ 0.3
+    @test minimum_spacing(bls) ≈ 0.3m
 
     # Fallback for unknown spacing type
     struct CustomSpacing <: AbstractSpacing end
-    @test _extract_min_spacing(CustomSpacing()) === nothing
+    @test minimum_spacing(CustomSpacing()) === nothing
 end
 
 @testitem "_allocate_counts_by_volume edge cases" setup = [CommonImports] begin

@@ -41,7 +41,7 @@ function metrics(cloud::PointCloud; k = 20)
 end
 
 """
-    spacing_metrics(cloud::PointCloud, spacing::AbstractSpacing; k=20)
+    spacing_metrics(cloud::PointCloud, spacing::SpacingLike; k=20)
 
 Measure how closely the point distribution matches the target `spacing` function.
 
@@ -53,14 +53,15 @@ its `k` nearest neighbors (self excluded). The per-point relative error is
 Returns a `NamedTuple` `(max_error, mean_error, std_error, k)`. Use before and after
 `repel` (or any placement step) to quantify spacing preservation.
 """
-function spacing_metrics(cloud::PointCloud, spacing::AbstractSpacing; k = 20)
+function spacing_metrics(cloud::PointCloud, spacing::SpacingLike; k = 20)
     pts = points(cloud)
     method = KNearestSearch(cloud, k)
     results = searchdists(cloud, method)
 
-    target = ustrip.(spacing.(pts))
-    actual = map(r -> mean(ustrip.(@view r[2][2:end])), results)
-    errors = @. abs(actual - target) / target
+    h = _as_spacing(spacing)
+    target = h.(pts)
+    actual = map(r -> mean(@view r[2][2:end]), results)
+    errors = @. Unitful.NoUnits(abs(actual - target) / target)
 
     return (;
         max_error = maximum(errors),
@@ -71,7 +72,7 @@ function spacing_metrics(cloud::PointCloud, spacing::AbstractSpacing; k = 20)
 end
 
 """
-    spacing_fidelity_metrics(cloud::PointCloud, spacing::AbstractSpacing; k=30, coord_radius=1.4)
+    spacing_fidelity_metrics(cloud::PointCloud, spacing::SpacingLike; k=30, coord_radius=1.4)
 
 Per-point spacing fidelity: how well each point's nearest-neighbor distance matches
 the prescribed spacing `h(x)`.
@@ -86,7 +87,7 @@ Computes `d_NN(i) / h(x_i)` for every point and returns:
 - `k`, `coord_radius`
 """
 function spacing_fidelity_metrics(
-        cloud::PointCloud{M, C}, spacing::AbstractSpacing; k = 30, coord_radius = 1.4,
+        cloud::PointCloud{M, C}, spacing::SpacingLike; k = 30, coord_radius = 1.4,
     ) where {M, C}
     T = CoordRefSystems.mactype(C)
     pts = points(cloud)
@@ -94,12 +95,14 @@ function spacing_fidelity_metrics(
     k = min(n, k)
     method = KNearestSearch(cloud, k)
     results = searchdists(cloud, method)
+    s = _as_spacing(spacing)
+    lu = Unitful.unit(lentype(C))
 
     dnn_h = Vector{T}(undef, n)
     coord = Vector{Int}(undef, n)
     for i in 1:n
         ids, dists = results[i]
-        h = ustrip(spacing(pts[i]))
+        h = ustrip(lu, s(pts[i]))
         d_min = typemax(T)
         c = 0
         for (j, d) in zip(ids, dists)

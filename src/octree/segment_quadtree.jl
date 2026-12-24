@@ -33,16 +33,16 @@ Fields:
 - `vertex_normal`: per-vertex pseudonormal (sum of the two adjacent segment
   normals) — the sign-exact feature normal for signed-distance queries.
 - `bbox_min`/`bbox_max`: boundary bounding box.
-- `len_unit`: the unit stripped from coordinates, re-attached at exits.
+- `len_unit`: the unit the bare coordinates are in.
 """
-struct SegmentIndex{T <: Real}
+struct SegmentIndex{T <: Real, U <: Unitful.Units}
     vertices::Vector{SVector{2, T}}
     segments::Vector{NTuple{2, Int32}}
     normal::Vector{SVector{2, T}}
     vertex_normal::Vector{SVector{2, T}}
     bbox_min::SVector{2, T}
     bbox_max::SVector{2, T}
-    len_unit::Unitful.Units
+    len_unit::U
 end
 
 num_segments(index::SegmentIndex) = length(index.segments)
@@ -232,7 +232,7 @@ function SegmentIndex(
     end
 
     bbox_min, bbox_max = _compute_bbox_raw_2d(vertices)
-    return SegmentIndex{T}(
+    return SegmentIndex(
         vertices, segments, normal, vertex_normal, bbox_min, bbox_max, len_unit
     )
 end
@@ -314,9 +314,9 @@ Quadtree spatial index for 2D boundary queries — the `𝔼{2}` implementation 
 Accelerates `isinside`, signed distance, and leaf classification over the
 segments of a [`SegmentIndex`](@ref).
 """
-struct SegmentQuadtree{T <: Real} <: AbstractGeometryIndex{𝔼{2}}
+struct SegmentQuadtree{T <: Real, U <: Unitful.Units} <: AbstractGeometryIndex{𝔼{2}}
     tree::SpatialTree{2, Int, T}
-    index::SegmentIndex{T}
+    index::SegmentIndex{T, U}
     leaf_classification::Union{Nothing, Vector{Int8}}
 end
 
@@ -360,7 +360,7 @@ function SegmentQuadtree(
     )
     classification = classify_leaves ? _classify_leaves(tree, index) : nothing
 
-    return SegmentQuadtree{T}(tree, index, classification)
+    return SegmentQuadtree(tree, index, classification)
 end
 
 function VertexResolutionCriterion(
@@ -405,9 +405,9 @@ end
 
 # Callable struct (not a closure) so the per-query traversal stays
 # allocation-free; see `_nearest_element_tree!`.
-struct _SegmentUpdater{T <: Real}
+struct _SegmentUpdater{T <: Real, I <: SegmentIndex{T}}
     point::SVector{2, T}
-    index::SegmentIndex{T}
+    index::I
     state::NearestElementState{2, T}
 end
 
@@ -498,11 +498,6 @@ domain_bounds(g::SegmentQuadtree) = (g.index.bbox_min, g.index.bbox_max)
 # Point classification and `isinside` are provided generically over
 # `AbstractGeometryIndex` (see the seam in `triangle_octree.jl`); this index
 # only supplies `_signed_distance`.
-
-@inline function _extract_vertex(::Type{T}, point::Point{𝔼{2}}) where {T}
-    coords = Meshes.to(point)
-    return SVector{2, T}(ustrip(coords[1]), ustrip(coords[2]))
-end
 
 Base.length(quadtree::SegmentQuadtree) = num_segments(quadtree.index)
 
