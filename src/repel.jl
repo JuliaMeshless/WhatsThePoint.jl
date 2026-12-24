@@ -94,7 +94,7 @@ function repel(
     if cull_ratio > 0 && !isempty(survivors)
         survivors = survivors[_cull(survivors, spacing, cull_ratio)]
     end
-    return PointCloud(boundary(cloud), PointVolume(survivors), NoTopology())
+    return PointCloud(copy(boundary(cloud)), PointVolume(survivors), NoTopology())
 end
 
 """
@@ -106,8 +106,8 @@ escape the domain bounce back — or stick to the surface (see `deposit_ratio`).
 Step size, convergence, and the shared keywords are as in the method without
 `octree`.
 
-The returned boundary is a single surface named `:boundary` (use
-`split_surface!` to re-establish surface distinctions); topology is `NoTopology`.
+Every boundary point stays with the surface it belongs to, also when it slides
+across an edge; topology is `NoTopology`.
 
 # Additional keywords
 - `deposit_ratio = 0.0`: when `> 0`, an escaped volume point is *deposited* —
@@ -116,7 +116,8 @@ The returned boundary is a single surface named `:boundary` (use
   `deposit_ratio·spacing` of the landing site. Surface sampling then emerges
   from volume containment instead of the mesh tessellation; the acceptance test
   keeps the deposited density self-limiting (conversion is one-way). Deposited
-  points carry the landing triangle's normal and `spacing²` as area.
+  points join the surface of the nearest boundary point, with the landing
+  triangle's normal and `spacing²` as area.
   `0.5`–`0.7` is reasonable.
 - `cull_ratio = 0.0`: as in the volume-only method; here it also targets
   boundary pairs that the deterministic projection parks on a shared
@@ -596,10 +597,9 @@ end
 """
     _reconstruct_cloud(cloud, p, tri_indices, is_bnd, n_boundary, octree, spacing, keep)
 
-Rebuild a `PointCloud` after octree repel: kept points are partitioned by
-`is_bnd` into a single `:boundary` surface and the volume. Projected boundary
-points take the landing triangle's normal; imported ones (`id ≤ n_boundary`)
-keep their original area, deposited ones get `spacing²`.
+Rebuild a `PointCloud` after octree repel from the kept points. Boundary points return to the
+surfaces they came from; deposited ones (`id > n_boundary`) join the surface of the nearest
+original boundary point, with area `spacing²`. Normals are those of the landing triangles.
 """
 function _reconstruct_cloud(
         cloud::PointCloud{𝔼{3}, C},
@@ -611,33 +611,39 @@ function _reconstruct_cloud(
         spacing,
         keep::AbstractVector{Bool} = trues(length(p)),
     ) where {C <: CRS}
-    orig_normals = normal(boundary(cloud))
-    orig_areas = area(boundary(cloud))
+    bnd = boundary(cloud)
+    # With a single surface these are its own arrays, not fresh ones.
+    normals, areas = copy(normal(bnd)), copy(area(bnd))
     Tc = CoordRefSystems.mactype(C)
 
-    new_bnd_pts = Point{𝔼{3}, C}[]
-    new_bnd_normals = eltype(orig_normals)[]
-    new_bnd_areas = eltype(orig_areas)[]
-    new_vol_pts = Point{𝔼{3}, C}[]
-
-    for id in eachindex(p)
-        keep[id] || continue
-        if is_bnd[id]
-            push!(new_bnd_pts, p[id])
-            if tri_indices[id] > 0
-                push!(new_bnd_normals, SVector{3, Tc}(octree.index.face[tri_indices[id]]))
-            else
-                push!(new_bnd_normals, orig_normals[id])
-            end
-            push!(new_bnd_areas, id <= n_boundary ? orig_areas[id] : spacing(p[id])^2)
-        else
-            push!(new_vol_pts, p[id])
+    surface_of = reduce(vcat, [fill(i, length(s)) for (i, s) in enumerate(surfaces(bnd))])
+    deposited = filter(id -> is_bnd[id] && keep[id], (n_boundary + 1):length(p))
+    if !isempty(deposited)
+        x = _coordinates(p)
+        tree = KDTree(x[1:n_boundary])
+        for id in deposited
+            push!(surface_of, surface_of[first(nn(tree, x[id]))])
+            push!(normals, normals[1])
+            push!(areas, spacing(p[id])^2)
         end
     end
 
-    new_surf = PointSurface(new_bnd_pts, new_bnd_normals, new_bnd_areas)
-    new_bnd = PointBoundary(LittleDict{Symbol, typeof(new_surf)}(:boundary => new_surf))
-    new_vol = isempty(new_vol_pts) ? PointVolume{𝔼{3}, C}() : PointVolume(new_vol_pts)
+    on_boundary = vcat(1:n_boundary, deposited)
+    for (slot, id) in enumerate(on_boundary)
+        tri_indices[id] > 0 &&
+            (normals[slot] = SVector{3, Tc}(octree.index.face[tri_indices[id]]))
+    end
 
+    slots = [Int[] for _ in surfaces(bnd)]
+    for (slot, id) in enumerate(on_boundary)
+        keep[id] && push!(slots[surface_of[slot]], slot)
+    end
+    new_bnd = _boundary_from(
+        name => PointSurface(p[on_boundary[s]], normals[s], areas[s])
+            for (name, s) in zip(names(bnd), slots) if !isempty(s)
+    )
+
+    new_vol_pts = p[keep .& .!is_bnd]
+    new_vol = isempty(new_vol_pts) ? PointVolume{𝔼{3}, C}() : PointVolume(new_vol_pts)
     return PointCloud(new_bnd, new_vol, NoTopology())
 end

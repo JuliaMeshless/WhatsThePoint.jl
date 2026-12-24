@@ -483,3 +483,14 @@ end
     kept = @test_logs (:warn, r"outside") match_mode = :any repel(stray, 0.1m, octree; max_iters = 2)
     @test length(volume(kept)) == 1
 end
+
+@testitem "repel with an octree keeps the surfaces" setup = [CommonImports, OctreeTestData] begin
+    mesh = OctreeTestData.unit_cube_mesh()
+    bnd = PointBoundary(mesh, 0.15m)
+    split_surface!(bnd, 75°)
+    octree = TriangleOctree(mesh)
+    cloud = discretize(bnd, 0.15m; alg = Orthtree(octree))
+    relaxed = repel(cloud, 0.15m, octree; max_iters = 10)
+    @test names(relaxed) == names(bnd)
+    @test length.(surfaces(relaxed)) == length.(surfaces(bnd))
+end

@@ -164,7 +164,7 @@ function discretize(
                 "closed and its normals point outward."
         )
     )
-    return PointCloud(boundary(cloud), new_volume, NoTopology())
+    return PointCloud(copy(boundary(cloud)), new_volume, NoTopology())
 end
 
 function calculate_ninit(cloud::PointCloud{𝔼{3}}, s::ConstantSpacing)

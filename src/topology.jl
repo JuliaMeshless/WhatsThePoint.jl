@@ -41,6 +41,10 @@ mutable struct RadiusTopology{S, R} <: AbstractTopology{S}
     radius::R
 end
 
+Base.copy(t::NoTopology) = t
+Base.copy(t::KNNTopology) = KNNTopology(copy.(t.neighbors), t.k)
+Base.copy(t::RadiusTopology) = RadiusTopology(copy.(t.neighbors), t.radius)
+
 # Adjacency list type alias
 const AdjacencyList = Vector{Vector{Int}}
 

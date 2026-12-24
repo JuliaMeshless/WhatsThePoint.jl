@@ -90,6 +90,16 @@ function _face_samples(mesh::SimpleMesh)
     return map(centroid, faces[keep]), normals, areas[keep]
 end
 
+Base.copy(boundary::PointBoundary) = _boundary_from(n => copy(s) for (n, s) in pairs(namedsurfaces(boundary)))
+
+"Boundary from an iterator of `name => surface` pairs."
+function _boundary_from(named)
+    surf = last(first(named))
+    surfaces = LittleDict{Symbol, PointSurface{manifold(surf), crs(surf)}}()
+    foreach(((name, s),) -> surfaces[name] = s, named)
+    return PointBoundary(surfaces)
+end
+
 to(boundary::PointBoundary) = to.(points(boundary))
 centroid(boundary::PointBoundary) = centroid(points(boundary))
 boundingbox(boundary::PointBoundary) = boundingbox(points(boundary))
@@ -171,7 +181,7 @@ points(boundary::PointBoundary) = mapreduce(points, vcat, surfaces(boundary))
 
 Meshes.nelements(boundary::PointBoundary) = length(boundary)
 
-Base.length(boundary::PointBoundary) = sum(length, surfaces(boundary))
+Base.length(boundary::PointBoundary) = sum(length, surfaces(boundary); init = 0)
 
 """
     names(boundary::PointBoundary) -> Vector{Symbol}
@@ -180,6 +190,7 @@ Return the names of all surfaces in the boundary.
 """
 Base.names(boundary::PointBoundary) = collect(keys(namedsurfaces(boundary)))
 Base.size(boundary::PointBoundary) = (length(boundary),)
+Meshes.element(boundary::PointBoundary, i::Int) = boundary[i]
 Base.getindex(boundary::PointBoundary, name::Symbol) = namedsurfaces(boundary)[name]
 function Base.getindex(boundary::PointBoundary, index::Int)
     name, local_idx = global_to_local(boundary, index)

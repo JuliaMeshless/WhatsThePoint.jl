@@ -62,6 +62,8 @@ split_surface!(boundary, 75°)
 names(boundary)  # e.g. [:surface1, :surface2, :surface3]
 ```
 
+The pieces take the place of the original surface. In 2D they are open curves, which `isinside` and `discretize` join end to end again.
+
 ## Surface Combining
 
 Merge multiple named surfaces back into one:
@@ -70,7 +72,7 @@ Merge multiple named surfaces back into one:
 combine_surfaces!(boundary, :surface1, :surface2)
 ```
 
-The first name is kept and the second surface is merged into it.
+The first name is kept, along with that surface's place in the order, and the others are merged into it.
 
 ## Shadow Points
 

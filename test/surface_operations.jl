@@ -63,7 +63,7 @@ end
     b = PointBoundary(rand(Point, N))
     b[:surface2] = PointSurface(rand(Point, N))
 
-    @test_throws AssertionError combine_surfaces!(b, :surface1, :nonexistent)
+    @test_throws ArgumentError combine_surfaces!(b, :surface1, :nonexistent)
 end
 
 @testitem "split_surface! - single surface" setup = [TestData, CommonImports] begin
@@ -119,14 +119,14 @@ end
     boundary[:surface2] = PointSurface(rand(Point, N))
 
     @test length(namedsurfaces(boundary)) == 2
-    @test_throws AssertionError split_surface!(boundary, 80°)
+    @test_throws ArgumentError split_surface!(boundary, 80°)
 end
 
 @testitem "split_surface! - nonexistent surface error" setup = [TestData, CommonImports] begin
     N = 10
     boundary = PointBoundary(rand(Point, N))
 
-    @test_throws AssertionError split_surface!(boundary, :nonexistent, 80°)
+    @test_throws ArgumentError split_surface!(boundary, :nonexistent, 80°)
 end
 
 @testitem "split_surface! - different angles" setup = [TestData, CommonImports] begin
@@ -167,4 +167,55 @@ end
     end
 
     @test length(boundary) == original_length
+end
+
+@testitem "surface operations leave other clouds alone" setup = [CommonImports, OctreeTestData] begin
+    bnd = PointBoundary(OctreeTestData.unit_cube_mesh(), 0.1m)
+    pts = copy(points(bnd))
+    first_cloud = set_topology(PointCloud(bnd), KNNTopology, 5)
+    second_cloud = set_topology(first_cloud, KNNTopology, 8)
+    kept_neighbors = deepcopy(neighbors(second_cloud))
+
+    split_surface!(first_cloud, 75°)
+    normal(first_cloud[:surface1]) .*= -1
+    @test length(names(first_cloud)) == 6
+    @test names(second_cloud) == [:surface1]
+    @test points(second_cloud) == pts == points(bnd)
+    @test normal(second_cloud) == normal(bnd)
+    @test neighbors(second_cloud) == kept_neighbors
+end
+
+@testitem "a cloud's topology follows split and combine" setup = [CommonImports, OctreeTestData] begin
+    using WhatsThePoint: topology
+    cloud = set_topology(PointCloud(PointBoundary(OctreeTestData.unit_cube_mesh(), 0.1m)), KNNTopology, 6)
+    current(c) = neighbors(c) == neighbors(set_topology(c, KNNTopology, 6))
+    split_surface!(cloud, 75°)
+    @test current(cloud)
+    combine_surfaces!(cloud, :surface2, :surface5)
+    @test names(cloud) == [:surface1, :surface2, :surface3, :surface4, :surface6]
+    @test current(cloud)
+end
+
+@testitem "split_surface! on a surface smaller than k" setup = [CommonImports] begin
+    pts = [Point(0.1 * i, 0.0, 0.0) for i in 1:5]
+    bnd = PointBoundary(pts, fill(SVector(0.0, 0.0, 1.0), 5), fill(0.01m^2, 5))
+    split_surface!(bnd, 75°)
+    @test points(bnd) == pts
+end
+
+@testitem "a 2D loop split into sides can still be filled" setup = [CommonImports] begin
+    side(a, b) = [Point((a .+ t .* (b .- a))...) for t in range(0.025, 0.975; length = 20)]
+    c = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
+    loop = reduce(vcat, [side(c[i], c[mod1(i + 1, 4)]) for i in 1:4])
+    # Start in the middle of a side, so that one piece spans the seam.
+    loop = circshift(loop, 10)
+    bnd = PointBoundary(
+        loop, reduce(vcat, [fill(SVector(n), 20) for n in ((0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0))])[mod1.((1:80) .- 10, 80)],
+        fill(0.05m, 80),
+    )
+    split_surface!(bnd, 45°)
+    @test length(names(bnd)) == 4
+    @test length(WhatsThePoint._closed_loops(bnd)) == 1
+    @test isinside(Point(0.5, 0.5), bnd)
+    @test length(volume(discretize(bnd, 0.1m))) > 50
 end
