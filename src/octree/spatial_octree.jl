@@ -52,6 +52,7 @@ struct SpatialTree{N, E, T <: Real}
     root_size::T
     element_lists::Vector{Vector{E}}
     num_boxes::Base.RefValue{Int}
+    leaf_classification::Vector{Int8} # LEAF_INTERIOR, LEAF_BOUNDARY or LEAF_EXTERIOR per leaf; empty until `classify_leaves!`
 end
 
 "3D octree — the historical name and the default 3D specialization."
@@ -81,7 +82,7 @@ function SpatialTree{N, E, T}(
 
     num_boxes = Ref(1)
     return SpatialTree{N, E, T}(
-        parent, first_child, cell, level, origin, size, element_lists, num_boxes
+        parent, first_child, cell, level, origin, size, element_lists, num_boxes, Int8[]
     )
 end
 
@@ -208,6 +209,7 @@ function subdivide!(t::SpatialTree{N, E, T}, box::Int) where {N, E, T}
         add_box!(t, childcell, child_level, box)
     end
     t.first_child[box] = first
+    empty!(t.leaf_classification)   # no longer describes the current leaves
     return first:(first + n_children(t) - 1)
 end
 
@@ -535,7 +537,8 @@ function classify_leaves!(
         tolerance_absolute::Real = _CLASSIFY_TOLERANCE_ABS,
     ) where {N, E, T <: Real}
     n_boxes = t.num_boxes[]
-    classification = fill(LEAF_UNKNOWN, n_boxes)
+    classification = resize!(t.leaf_classification, n_boxes)
+    fill!(classification, LEAF_UNKNOWN)
     leaves = all_leaves(t)
 
     classes = tmap(leaves) do leaf_idx

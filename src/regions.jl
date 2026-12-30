@@ -1,39 +1,39 @@
-# Assigning the triangles of a DiscretizedSurface to named regions.
+# Assigning the triangles of a DiscretizedBoundary to named regions.
 
 """
-    label!(surf::DiscretizedSurface, name::Symbol, rule)
+    label!(boundary::DiscretizedBoundary, name::Symbol, rule)
 
 Put every triangle whose center satisfies `rule` in the region `name`.
 
 ```julia
-label!(surf, :inlet, center -> center[3] < 0.01mm)
+label!(boundary, :inlet, center -> center[3] < 0.01mm)
 ```
 """
-function label!(surf::DiscretizedSurface, name::Symbol, rule)
-    selected = triangles_where(rule, surf.triangles.geometry)
+function label!(boundary::DiscretizedBoundary, name::Symbol, rule)
+    selected = triangles_where(rule, boundary.triangles.geometry)
     isempty(selected) && throw(ArgumentError("no triangle satisfies the rule for :$name"))
 
-    if !(name in surf.names)
-        push!(surf.names, name)
+    if !(name in boundary.names)
+        push!(boundary.names, name)
     end
-    surf.triangles.region[selected] .= findfirst(==(name), surf.names)
-    return surf
+    boundary.triangles.region[selected] .= findfirst(==(name), boundary.names)
+    return boundary
 end
 
 """
-    split_regions!(surf::DiscretizedSurface, angle)
+    split_regions!(boundary::DiscretizedBoundary, angle)
 
 Split each region along its sharp edges, where the normals of two neighboring triangles
 differ by `angle` or more. The pieces of `:wall` are called `:wall1`, `:wall2`, and so on.
 A region without sharp edges is left as it is.
 """
-function split_regions!(surf::DiscretizedSurface, angle::Angle)
-    region = surf.triangles.region
-    pieces = smooth_pieces(surf.triangles.geometry, region, angle)
+function split_regions!(boundary::DiscretizedBoundary, angle::Angle)
+    region = boundary.triangles.region
+    pieces = smooth_pieces(boundary.triangles.geometry, region, angle)
 
     new_names = Symbol[]
     new_regions = Vector{Int}[]
-    for (number, name) in enumerate(surf.names)
+    for (number, name) in enumerate(boundary.names)
         own_pieces = filter(piece -> region[first(piece)] == number, pieces)
         for (i, piece) in enumerate(own_pieces)
             push!(new_names, length(own_pieces) == 1 ? name : Symbol(name, i))
@@ -45,8 +45,8 @@ function split_regions!(surf::DiscretizedSurface, angle::Angle)
     for (number, triangles) in enumerate(new_regions)
         region[triangles] .= number
     end
-    copy!(surf.names, new_names)
-    return surf
+    copy!(boundary.names, new_names)
+    return boundary
 end
 
 "Numbers of the triangles whose center satisfies `rule`."
