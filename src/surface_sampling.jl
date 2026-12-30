@@ -31,7 +31,14 @@ Dart throwing runs until saturation — `stall_limit` consecutive rejections —
 until `max_points` is reached (with a warning, since a truncated pass leaves the
 surface under-sampled).
 """
-function sample_surface(
+function sample_surface(mesh::SimpleMesh{𝔼{3}}, spacing::AbstractSpacing; kwargs...)
+    sample_points, tri_of, sample_areas = _sample_surface(mesh, spacing; kwargs...)
+    sample_normals = triangle_normals(mesh)[tri_of]
+    return PointSurface(sample_points, sample_normals, sample_areas)
+end
+
+# Sampled points, the triangle each one lies on, and the area assigned to each.
+function _sample_surface(
         mesh::SimpleMesh{𝔼{3}, C},
         spacing::AbstractSpacing;
         factor::Real = 0.75,
@@ -95,12 +102,11 @@ function sample_surface(
 
     len_unit = Unitful.unit(Meshes.to(first(Meshes.vertices(mesh)))[1])
     sample_points = [Point((c .* len_unit)...) for c in pts]
-    sample_normals = [@inbounds index.face[t] for t in tri_of]
     # Total-area-preserving shares, proportional to the local disk area.
     w = rs .^ 2
     sample_areas = (total_area / sum(w)) .* w .* len_unit^2
 
-    return PointSurface(sample_points, sample_normals, sample_areas)
+    return sample_points, tri_of, sample_areas
 end
 
 """

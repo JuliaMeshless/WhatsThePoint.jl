@@ -88,6 +88,12 @@ export discretize, suggest_spacing
 include("surface_sampling.jl")
 export sample_surface
 
+include("discretized_surface.jl")
+export DiscretizedSurface, discretize_boundary
+
+include("regions.jl")
+export label!, split_regions!
+
 include("repel_forces.jl")
 export RepelForceModel, InverseDistanceForce, SpacingEquilibriumForce, StrongSpacingForce,
     ClippedSpacingForce, compute_force
