@@ -1,4 +1,4 @@
-# The leaves over which the weak form is integrated.
+# The domain of the weak form: leaves, pieces of surface and nodes, all in the same order.
 
 """
     struct Leaf
@@ -9,51 +9,85 @@ One leaf of a [`DomainOctree`](@ref). It holds no data, only where to find it.
 - `box`: its box in the tree
 - `class`: `LEAF_BOUNDARY` if the surface cuts it, otherwise `LEAF_INTERIOR`
 - `surface_pieces`: positions of its pieces in the `surface_pieces` of the octree
+- `nodes`: positions of its nodes in the `nodes` of the octree, boundary nodes last
 """
 struct Leaf
     box::Int
     class::Int8
     surface_pieces::UnitRange{Int}
+    nodes::UnitRange{Int}
 end
 
 """
     struct DomainOctree{T}
 
-An octree sized by the spacing, with the surface cut by its leaves.
+A domain divided into the leaves of an octree sized by the spacing, and filled with nodes.
+
+Leaves close in space are close in memory, and so are their pieces and nodes.
 
 # Fields
+- `boundary`: the [`DiscretizedBoundary`](@ref) enclosing the domain
 - `tree`: the boxes
-- `leaves`: the leaves inside the domain or cut by the surface, ordered so that leaves
-  close in space are close in memory
-- `surface_pieces`: the pieces of the surface triangles, in the order of the leaves
+- `leaves`: the leaves inside the domain or cut by the surface
+- `surface_pieces`: the surface triangles, cut by the leaves
+- `nodes`: interior and boundary nodes, in the length unit of the surface
+- `boundary_point`: for each node, its row in `boundary.points`, or 0 if it is interior
 """
-struct DomainOctree{T <: Real}
+struct DomainOctree{T <: Real, B <: DiscretizedBoundary}
+    boundary::B
     tree::SpatialOctree{Int, T}
     leaves::Vector{Leaf}
     surface_pieces::Vector{SurfacePiece{T}}
+    nodes::Vector{SVector{3, T}}
+    boundary_point::Vector{Int}
 end
 
 """
-    DomainOctree(triangle_octree, spacing; leaf_size = 0.75)
+    DomainOctree(boundary, spacing; leaf_size = 0.75)
 
-Build the octree of the domain enclosed by `triangle_octree`. Leaves are at most `leaf_size`
-times the spacing. Too large a `leaf_size` leaves fewer hats than nodes, which makes the system
-singular: with linear hats this happens at about 0.9.
+Divide the domain enclosed by `boundary` into leaves and fill it with nodes about `spacing` apart.
+
+Leaves are at most `leaf_size` times the spacing. Too large a `leaf_size` leaves fewer hats than
+nodes, which makes the system singular: with linear hats this happens at about 0.9.
+
+```julia
+boundary = discretize_boundary("model.stl", mm, ConstantSpacing(1mm))
+domain = DomainOctree(boundary, ConstantSpacing(1mm))
+```
 """
-function DomainOctree(triangle_octree::TriangleOctree{T}, spacing; leaf_size = 0.75) where {T}
-    spacing_unit = unit(spacing(Point(triangle_octree.index.bbox_min...)))
-    spacing_unit == triangle_octree.index.len_unit ||
-        throw(ArgumentError("spacing is in $spacing_unit, the surface in $(triangle_octree.index.len_unit)"))
+function DomainOctree(boundary::DiscretizedBoundary, spacing::AbstractSpacing; leaf_size = 0.75)
+    triangle_octree = boundary.triangle_octree
+    _check_length_unit(spacing, triangle_octree)
 
     root = _domain_root(triangle_octree, _extract_min_spacing(spacing), leaf_size)
     tree = build_node_octree(triangle_octree, spacing, leaf_size, 1.0e-6; node_tree = root)
-    unordered_pieces = cut_surface!(tree, triangle_octree)
+    pieces = cut_surface!(tree, triangle_octree)
+    classify_leaves!(tree, box -> _class_after_cutting(tree, box, triangle_octree))
+    nodes, boundary_point = _place_nodes(tree, boundary, spacing)
 
-    domain_octree = DomainOctree{T}(tree, Leaf[], SurfacePiece{T}[])
-    root_box = 1
-    add_leaves!(domain_octree, root_box, unordered_pieces, triangle_octree)
-    foreach(empty!, tree.element_lists)   # they refer to the unordered pieces
-    return domain_octree
+    # Put everything in the order of the leaves
+    boxes = filter(box -> tree.leaf_classification[box] != LEAF_EXTERIOR, _leaves_in_order(tree))
+    pieces_in_leaf = tree.element_lists[boxes]
+    nodes_in_leaf = _nodes_in_box(tree, nodes, boundary_point)[boxes]
+    leaves = Leaf.(
+        boxes, tree.leaf_classification[boxes],
+        _consecutive_ranges(pieces_in_leaf), _consecutive_ranges(nodes_in_leaf),
+    )
+    piece_order = reduce(vcat, pieces_in_leaf)
+    node_order = reduce(vcat, nodes_in_leaf)
+    foreach(empty!, tree.element_lists)   # they refer to the pieces before ordering
+
+    return DomainOctree(
+        boundary, tree, leaves, pieces[piece_order], nodes[node_order], boundary_point[node_order]
+    )
+end
+
+function _check_length_unit(spacing, triangle_octree)
+    (; bbox_min, len_unit) = triangle_octree.index
+    spacing_unit = unit(spacing(Point(bbox_min...)))
+    spacing_unit == len_unit ||
+        throw(ArgumentError("spacing is in $spacing_unit, the surface in $len_unit"))
+    return
 end
 
 "Root box that halves exactly down to the largest leaf allowed by `finest_spacing`."
@@ -71,32 +105,66 @@ end
 _domain_root(triangle_octree::TriangleOctree, ::Nothing, leaf_size) =
     _node_tree_like(geometry_tree(triangle_octree))
 
-"Add the leaves under `box`, with their pieces. Visiting children in order keeps neighbours close."
-function add_leaves!(domain_octree, box, unordered_pieces, triangle_octree)
-    (; tree, leaves, surface_pieces) = domain_octree
-    if has_children(tree, box)
-        for child_box in children(tree, box)
-            add_leaves!(domain_octree, child_box, unordered_pieces, triangle_octree)
-        end
-        return
-    end
+"A leaf with pieces is boundary. Without, it lies on one side of the surface and its center decides."
+_class_after_cutting(tree, box, triangle_octree) =
+    isempty(tree.element_lists[box]) ? classify_point(triangle_octree, box_center(tree, box), 0) : LEAF_BOUNDARY
 
-    piece_numbers = tree.element_lists[box]
-    # Without pieces the leaf lies on one side of the surface, so its center decides
-    class = isempty(piece_numbers) ? classify_point(triangle_octree, box_center(tree, box), 0) : LEAF_BOUNDARY
-    class == LEAF_EXTERIOR && return
-
-    first_piece = length(surface_pieces) + 1
-    append!(surface_pieces, @view unordered_pieces[piece_numbers])
-    push!(leaves, Leaf(box, class, first_piece:length(surface_pieces)))
-    return
+"Interior nodes, then the points of `boundary`, with the row of each node in `boundary.points` (or 0)."
+function _place_nodes(tree::SpatialOctree{Int, T}, boundary, spacing) where {T}
+    class = tree.leaf_classification
+    boundary_nodes = [_extract_vertex(T, point) for point in boundary.points.geometry]
+    max_nodes = _estimate_volume_points(tree, class, spacing)
+    interior_nodes = _generate_bridson(
+        tree, class, boundary.triangle_octree, spacing, boundary_nodes, max_nodes
+    )
+    boundary_point = [zeros(Int, length(interior_nodes)); eachindex(boundary_nodes)]
+    return [interior_nodes; boundary_nodes], boundary_point
 end
 
-function Base.show(io::IO, ::MIME"text/plain", domain_octree::DomainOctree)
-    n_boundary = count(leaf -> leaf.class == LEAF_BOUNDARY, domain_octree.leaves)
+"Numbers of the nodes in each box, keeping their order."
+function _nodes_in_box(tree, nodes, boundary_point)
+    nodes_in_box = [Int[] for _ in 1:tree.num_boxes[]]
+    for (number, node) in enumerate(nodes)
+        box = boundary_point[number] == 0 ? find_leaf(tree, node) : _find_cut_leaf(tree, node)
+        push!(nodes_in_box[box], number)
+    end
+    return nodes_in_box
+end
+
+"""
+Leaf cut by the surface that holds `boundary_node`. A node on the face between two leaves can be
+found in the one that is not cut, so the leaves just around it are tried too.
+"""
+function _find_cut_leaf(tree, boundary_node)
+    is_cut(box) = tree.leaf_classification[box] == LEAF_BOUNDARY
+    box = find_leaf(tree, boundary_node)
+    is_cut(box) && return box
+
+    step = box_size(tree, box) / 1000
+    boxes_around = [
+        find_leaf(tree, boundary_node + step * SVector(x, y, z)) for x in (-1, 1), y in (-1, 1), z in (-1, 1)
+    ]
+    return boxes_around[findfirst(is_cut, boxes_around)]
+end
+
+"Leaves under `box`. Visiting the children in order keeps neighbours close."
+_leaves_in_order(tree, box = 1) =
+    is_leaf(tree, box) ? [box] : mapreduce(child -> _leaves_in_order(tree, child), vcat, children(tree, box))
+
+"Position of each list after joining them one after the other."
+function _consecutive_ranges(lists)
+    last_position = cumsum(length.(lists))
+    return [(last - length(list) + 1):last for (list, last) in zip(lists, last_position)]
+end
+
+function Base.show(io::IO, ::MIME"text/plain", domain::DomainOctree)
+    n_cut = count(leaf -> leaf.class == LEAF_BOUNDARY, domain.leaves)
+    n_interior_nodes = count(==(0), domain.boundary_point)
     println(io, "DomainOctree")
-    println(io, "  leaves: $(length(domain_octree.leaves) - n_boundary) interior, $n_boundary boundary")
-    print(io, "  surface_pieces: $(length(domain_octree.surface_pieces))")
+    println(io, "  leaves: $(length(domain.leaves) - n_cut) interior, $n_cut boundary")
+    println(io, "  nodes: $n_interior_nodes interior, $(length(domain.nodes) - n_interior_nodes) boundary")
+    println(io, "  surface_pieces: $(length(domain.surface_pieces))")
+    print(io, "  regions: $(join(domain.boundary.names, ", "))")
     return nothing
 end
 
