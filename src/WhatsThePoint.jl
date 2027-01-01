@@ -97,7 +97,7 @@ export label!, split_regions!
 
 include("octree/domain_octree.jl")
 include("octree/quadrature.jl")
-export DomainOctree, quadrature
+export DomainOctree, quadrature, surface_quadrature
 
 include("repel_forces.jl")
 export RepelForceModel, InverseDistanceForce, SpacingEquilibriumForce, StrongSpacingForce,
