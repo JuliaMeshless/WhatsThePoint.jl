@@ -216,6 +216,10 @@ end
 @inline _element_vertices(index::TriangleIndex, el_idx::Int) =
     _get_triangle_vertices(index, el_idx)
 
+"Does triangle `el_idx` touch the closed box?"
+@inline _element_touches_box(index::TriangleIndex, el_idx::Int, bbox_min, bbox_max) =
+    triangle_box_intersection(_get_triangle_vertices(index, el_idx)..., bbox_min, bbox_max)
+
 num_triangles(index::TriangleIndex) = length(index.triangles)
 
 function TriangleIndex(::Type{T}, mesh::SimpleMesh) where {T <: Real}
@@ -619,12 +623,7 @@ end
 function _classify_leaves(
         tree::SpatialOctree{Int, T}, index::TriangleIndex{T}
     ) where {T <: Real}
-    function mesh_query(point::SVector{3, T}, tol::T) where {T <: Real}
-        sd = _compute_signed_distance_octree(point, index, tree)
-        return _leaf_class_from_signed_distance(sd, tol)
-    end
-
-    return _force_occupied_boundary!(classify_leaves!(tree, mesh_query), tree)
+    return _classify_geometry_leaves!(tree, p -> _compute_signed_distance_octree(p, index, tree))
 end
 
 Base.length(octree::TriangleOctree) = num_triangles(octree.index)

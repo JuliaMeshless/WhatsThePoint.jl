@@ -56,6 +56,10 @@ end
 @inline _element_vertices(index::SegmentIndex, el_idx::Int) =
     _get_segment_vertices(index, el_idx)
 
+"Does segment `el_idx` touch the closed box?"
+@inline _element_touches_box(index::SegmentIndex, el_idx::Int, bbox_min, bbox_max) =
+    segment_box_intersection(_get_segment_vertices(index, el_idx)..., bbox_min, bbox_max)
+
 _compute_bbox(index::SegmentIndex{T}) where {T} = (index.bbox_min, index.bbox_max)
 
 """
@@ -476,12 +480,7 @@ end
 function _classify_leaves(
         tree::SpatialTree{2, Int, T}, index::SegmentIndex{T}
     ) where {T <: Real}
-    function segment_query(point::SVector{2, T2}, tol::T2) where {T2 <: Real}
-        sd = _compute_signed_distance_quadtree(point, index, tree)
-        return _leaf_class_from_signed_distance(sd, tol)
-    end
-
-    return _force_occupied_boundary!(classify_leaves!(tree, segment_query), tree)
+    return _classify_geometry_leaves!(tree, p -> _compute_signed_distance_quadtree(p, index, tree))
 end
 
 # ============================================================================

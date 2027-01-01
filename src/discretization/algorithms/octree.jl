@@ -990,7 +990,7 @@ function _discretize_volume(
     println("  Allocating $n_interior interior + $n_near_surface near-surface points")
 
     # Generate points. Interior leaves are trusted after classify_node_octree
-    # demotes any leaf overlapping a geometry-index boundary leaf, so samples
+    # marks every leaf the surface touches as boundary, so samples
     # drawn from LEAF_INTERIOR (and the deficit fill, which pulls from the same
     # pool) do not need a per-point isinside check.
     raw_points = SVector{_manifold_dim(M), T}[]
@@ -1019,7 +1019,7 @@ function _discretize_volume(
     println(" done ($n_accepted accepted, $(round(t6, digits = 2))s)")
 
     # Fill deficit from interior leaves. No isinside needed — interior leaves
-    # are guaranteed not to overlap any boundary geometry-index leaf.
+    # are guaranteed not to touch the surface.
     if length(raw_points) < max_points
         deficit = max_points - length(raw_points)
         println("  Filling deficit of $deficit points...")

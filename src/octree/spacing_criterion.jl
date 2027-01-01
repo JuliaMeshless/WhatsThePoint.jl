@@ -105,86 +105,25 @@ end
 _node_tree_like(t::SpatialTree{N, <:Any, T}) where {N, T} =
     SpatialTree{N, Int, T}(t.origin, t.root_size; initial_capacity = 1000)
 
-function _box_may_contain_interior(
-        node_tree::SpatialTree{N, <:Any, T}, box_idx, geometry
-    ) where {N, T}
-    bbox_min, bbox_max = box_bounds(node_tree, box_idx)
-    h = box_size(node_tree, box_idx)
-    tol = max(T(_CLASSIFY_TOLERANCE_ABS), h * T(_CLASSIFY_TOLERANCE_REL))
-
-    for pt in _box_probe_points(bbox_min, bbox_max)
-        classify_point(geometry, pt, tol) != LEAF_EXTERIOR && return true
-    end
-
-    # Probe sampling still misses thin/elongated domains inside large boxes
-    # when every sample falls outside the geometry. Fall back to a spatial
-    # descent of the geometry tree for O(log L) overlap detection.
-    geo_cls = leaf_classes(geometry)
-    predicate = if isnothing(geo_cls)
-        _ -> true
-    else
-        leaf_idx -> geo_cls[leaf_idx] != LEAF_EXTERIOR
-    end
-    return any_leaf_overlapping(geometry_tree(geometry), bbox_min, bbox_max, predicate)
+"Does the surface touch this box? Tests only the elements of the geometry leaves around it."
+function _surface_touches_box(geometry, bbox_min, bbox_max)
+    geo_tree = geometry_tree(geometry)
+    return any_leaf_overlapping(geo_tree, bbox_min, bbox_max, geo_leaf ->
+        any(el -> _element_touches_box(geometry.index, el, bbox_min, bbox_max), geo_tree.element_lists[geo_leaf])
+    )
 end
 
 """
-    _box_probe_points(bbox_min, bbox_max)
-
-Deterministic point probes covering a box: center, corners, and midpoints of
-faces/edges — 27 points in 3D, 9 in 2D (center + 4 corners + 4 edge midpoints).
+Class of a whole node-tree box: boundary if the surface touches it, otherwise it lies
+entirely on one side of the surface and its center decides.
 """
-@inline function _box_probe_points(bbox_min::SVector{3, T}, bbox_max::SVector{3, T}) where {T}
-    center = (bbox_min + bbox_max) / 2
-    corners = _box_corners(bbox_min, bbox_max)
-    faces = _box_face_centers(bbox_min, bbox_max)
-    edges = _box_edge_midpoints(bbox_min, bbox_max)
-    return (center, corners..., faces..., edges...)
+function _classify_box(node_tree, box_idx, geometry)
+    _surface_touches_box(geometry, box_bounds(node_tree, box_idx)...) && return LEAF_BOUNDARY
+    return classify_point(geometry, box_center(node_tree, box_idx), 0)
 end
 
-@inline function _box_probe_points(bbox_min::SVector{2, T}, bbox_max::SVector{2, T}) where {T}
-    cx = (bbox_min[1] + bbox_max[1]) / 2
-    cy = (bbox_min[2] + bbox_max[2]) / 2
-    return (
-        SVector{2, T}(cx, cy),
-        _box_corners(bbox_min, bbox_max)...,
-        SVector{2, T}(cx, bbox_min[2]),
-        SVector{2, T}(cx, bbox_max[2]),
-        SVector{2, T}(bbox_min[1], cy),
-        SVector{2, T}(bbox_max[1], cy),
-    )
-end
-
-@inline function _box_face_centers(bbox_min::SVector{3, T}, bbox_max::SVector{3, T}) where {T}
-    cx = (bbox_min[1] + bbox_max[1]) / 2
-    cy = (bbox_min[2] + bbox_max[2]) / 2
-    cz = (bbox_min[3] + bbox_max[3]) / 2
-    return (
-        SVector{3, T}(bbox_min[1], cy, cz),
-        SVector{3, T}(bbox_max[1], cy, cz),
-        SVector{3, T}(cx, bbox_min[2], cz),
-        SVector{3, T}(cx, bbox_max[2], cz),
-        SVector{3, T}(cx, cy, bbox_min[3]),
-        SVector{3, T}(cx, cy, bbox_max[3]),
-    )
-end
-
-@inline function _box_edge_midpoints(bbox_min::SVector{3, T}, bbox_max::SVector{3, T}) where {T}
-    x0, x1 = bbox_min[1], bbox_max[1]
-    y0, y1 = bbox_min[2], bbox_max[2]
-    z0, z1 = bbox_min[3], bbox_max[3]
-    cx = (x0 + x1) / 2
-    cy = (y0 + y1) / 2
-    cz = (z0 + z1) / 2
-    return (
-        SVector{3, T}(cx, y0, z0), SVector{3, T}(cx, y1, z0),
-        SVector{3, T}(cx, y0, z1), SVector{3, T}(cx, y1, z1),
-        SVector{3, T}(x0, cy, z0), SVector{3, T}(x1, cy, z0),
-        SVector{3, T}(x0, cy, z1), SVector{3, T}(x1, cy, z1),
-        SVector{3, T}(x0, y0, cz), SVector{3, T}(x1, y0, cz),
-        SVector{3, T}(x0, y1, cz), SVector{3, T}(x1, y1, cz),
-    )
-end
+_box_may_contain_interior(node_tree, box_idx, geometry) =
+    _classify_box(node_tree, box_idx, geometry) != LEAF_EXTERIOR
 
 function _subdivide_node_octree!(node_tree, box_idx, criterion, geometry)
     should_subdivide(criterion, node_tree, box_idx) || return
@@ -200,16 +139,13 @@ end
 """
     classify_node_octree(node_tree, geometry)
 
-Classify node tree leaves as interior, boundary, or exterior using the
-geometry index's `classify_point` seam method. Correctness of downstream
-sampling (skipping `isinside` on `LEAF_INTERIOR` points) relies on the
-geometry-bbox early return inside `classify_point`, which prevents sign-vote
-flips from promoting far-exterior leaves into `LEAF_INTERIOR`.
+Classify node tree leaves as interior, boundary, or exterior with `_classify_box`.
+Every leaf the surface touches is boundary, so downstream sampling can skip `isinside`
+on `LEAF_INTERIOR` leaves.
 
 # Returns
 Vector of `Int8` classifications indexed by node-tree box index.
 """
 function classify_node_octree(node_tree, geometry)
-    query(pt, tol) = classify_point(geometry, pt, tol)
-    return classify_leaves!(node_tree, query)
+    return classify_leaves!(node_tree, leaf -> _classify_box(node_tree, leaf, geometry))
 end

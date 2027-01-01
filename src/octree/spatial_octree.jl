@@ -481,12 +481,14 @@ to push the parent's elements into the intersecting children.
 function balance_octree!(t::SpatialTree, criterion::SubdivisionCriterion; redistribute! = nothing)
     max_iterations = 100
     iteration = 0
+    finest_level = maximum(@view t.level[1:t.num_boxes[]])
     while iteration < max_iterations
         iteration += 1
         n = t.num_boxes[]
         subdivided_any = false
         for box in 1:n
             is_leaf(t, box) || continue
+            4 * t.level[box] <= finest_level || continue   # no neighbour can be 2 levels finer
             if needs_balancing(t, box) && can_subdivide(criterion, t, box)
                 subdivide!(t, box)
                 subdivided_any = true
@@ -510,10 +512,6 @@ const LEAF_EXTERIOR::Int8 = 0
 const LEAF_BOUNDARY::Int8 = 1
 const LEAF_INTERIOR::Int8 = 2
 
-const _CLASSIFICATION_INSET = 1.0e-9
-const _CLASSIFY_TOLERANCE_REL = 1.0e-6
-const _CLASSIFY_TOLERANCE_ABS = 1.0e-8
-
 """
     _leaf_class_from_signed_distance(sd, tol) -> Int8
 """
@@ -525,83 +523,26 @@ const _CLASSIFY_TOLERANCE_ABS = 1.0e-8
 end
 
 """
-    classify_leaves!(tree, geometry_query; tolerance_relative, tolerance_absolute) -> Vector{Int8}
+    classify_leaves!(tree, classify_leaf) -> Vector{Int8}
 
-Conservative `(2^N + 1)`-point classification (center + corners) per leaf, using
-`geometry_query(point::SVector{N,T}, tol::T) -> Int8`.
+Store `classify_leaf(leaf)` (one of the `LEAF_*` classes) for every leaf of `tree`.
 """
-function classify_leaves!(
-        t::SpatialTree{N, E, T},
-        geometry_query::Function;
-        tolerance_relative::Real = _CLASSIFY_TOLERANCE_REL,
-        tolerance_absolute::Real = _CLASSIFY_TOLERANCE_ABS,
-    ) where {N, E, T <: Real}
-    n_boxes = t.num_boxes[]
-    classification = resize!(t.leaf_classification, n_boxes)
+function classify_leaves!(t::SpatialTree, classify_leaf::Function)
+    classification = resize!(t.leaf_classification, t.num_boxes[])
     fill!(classification, LEAF_UNKNOWN)
     leaves = all_leaves(t)
-
-    classes = tmap(leaves) do leaf_idx
-        _classify_leaf_conservative(
-            t, leaf_idx, geometry_query, T(tolerance_relative), T(tolerance_absolute)
-        )
-    end
-    for (i, leaf_idx) in enumerate(leaves)
-        classification[leaf_idx] = classes[i]
-    end
+    classification[leaves] = tmap(classify_leaf, leaves)
     return classification
 end
 
 """
-    _box_corners(lo, hi) -> NTuple{2^N, SVector{N}}
+    _classify_geometry_leaves!(tree, signed_distance) -> Vector{Int8}
 
-The `2^N` corners of a box, in bit order (bit `d-1` selects `hi[d]`).
+Classify the leaves of a geometry tree: a leaf that holds elements is boundary; an
+empty one lies entirely on one side of the surface, so its center decides.
 """
-@inline function _box_corners(lo::SVector{N, T}, hi::SVector{N, T}) where {N, T}
-    return ntuple(1 << N) do m
-        mm = m - 1
-        SVector{N, T}(ntuple(d -> ((mm >> (d - 1)) & 1) == 1 ? hi[d] : lo[d], N))
-    end
-end
-
-"""
-    _force_occupied_boundary!(classification, tree)
-
-Demote every leaf that holds boundary elements to `LEAF_BOUNDARY`, whatever the
-point-sample classification said — downstream sampling trusts `LEAF_INTERIOR`
-leaves to need no exact inside test, so a leaf overlapping geometry must never
-keep that label. Shared by the triangle and segment indexes.
-"""
-function _force_occupied_boundary!(classification, t::SpatialTree)
-    for leaf_idx in all_leaves(t)
-        if !isempty(t.element_lists[leaf_idx])
-            classification[leaf_idx] = LEAF_BOUNDARY
-        end
-    end
-    return classification
-end
-
-"""
-    _classify_leaf_conservative(tree, leaf_idx, geometry_query, tol_rel, tol_abs) -> Int8
-"""
-function _classify_leaf_conservative(
-        t::SpatialTree{N, E, T},
-        leaf_idx::Int,
-        geometry_query::Function,
-        tol_rel::T,
-        tol_abs::T,
-    ) where {N, E, T <: Real}
-    bbox_min, bbox_max = box_bounds(t, leaf_idx)
-    h = box_size(t, leaf_idx)
-    tol = max(tol_abs, h * tol_rel)
-
-    center = box_center(t, leaf_idx)
-    corners = _box_corners(bbox_min, bbox_max)
-
-    classes = map(p -> geometry_query(p, tol), (center, corners...))
-
-    any(==(LEAF_BOUNDARY), classes) && return LEAF_BOUNDARY
-    all(==(LEAF_INTERIOR), classes) && return LEAF_INTERIOR
-    all(==(LEAF_EXTERIOR), classes) && return LEAF_EXTERIOR
-    return LEAF_BOUNDARY
+function _classify_geometry_leaves!(t::SpatialTree{N, Int, T}, signed_distance) where {N, T}
+    classify_leaf(leaf) = isempty(t.element_lists[leaf]) ?
+        _leaf_class_from_signed_distance(signed_distance(box_center(t, leaf)), zero(T)) : LEAF_BOUNDARY
+    return classify_leaves!(t, classify_leaf)
 end
