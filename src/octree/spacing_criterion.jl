@@ -58,7 +58,7 @@ can_subdivide(c::SpacingCriterion, tree, idx) = box_size(tree, idx) > c.absolute
 # ============================================================================
 
 """
-    build_node_octree(geometry, spacing, alpha, node_min_ratio)
+    build_node_octree(geometry, spacing, alpha, node_min_ratio; node_tree)
 
 Build a spacing-driven node tree from an existing geometry index.
 
@@ -73,6 +73,7 @@ enabling spacing-aware point distribution. The node tree is:
 - `spacing`: Spacing function (e.g., `ConstantSpacing`, `BoundaryLayerSpacing`)
 - `alpha`: Subdivision aggressiveness (`h_box ≤ alpha * h_spacing`)
 - `node_min_ratio`: Minimum box size ratio relative to domain
+- `node_tree`: empty tree to subdivide; by default its root is that of the geometry tree
 
 # Returns
 `SpatialTree{N, Int, T}` with spacing-driven subdivision, where `T` is the
@@ -86,11 +87,11 @@ node_tree = build_node_octree(tri_octree, spacing, 1.0, 1e-6)
 ```
 """
 function build_node_octree(
-        geometry::AbstractGeometryIndex, spacing, alpha, node_min_ratio
+        geometry::AbstractGeometryIndex, spacing, alpha, node_min_ratio;
+        node_tree = _node_tree_like(geometry_tree(geometry)),
     )
     geo_tree = geometry_tree(geometry)
     bbox_min, bbox_max = bounding_box(geo_tree)
-    node_tree = _node_tree_like(geo_tree)
 
     diagonal = norm(bbox_max - bbox_min)
     criterion = SpacingCriterion(spacing, diagonal; alpha, min_ratio = node_min_ratio)

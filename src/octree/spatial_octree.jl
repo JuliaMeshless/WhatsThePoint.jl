@@ -125,7 +125,8 @@ Edge length of the box: `root_size / level`.
     c = t.cell[box]
     h = t.root_size / t.level[box]
     lo = t.origin + SVector{N, T}(ntuple(d -> c[d] * h, N))
-    return (lo, lo + SVector{N, T}(ntuple(_ -> h, N)))
+    hi = t.origin + SVector{N, T}(ntuple(d -> (c[d] + 1) * h, N))   # not lo + h: must equal the neighbour's lo
+    return (lo, hi)
 end
 
 #=============================================================================

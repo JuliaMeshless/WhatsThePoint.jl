@@ -11,21 +11,21 @@
 # piece: a finished polygon, stored in a leaf.
 
 """
-    struct SurfacePieces{T}
+    struct SurfacePiece{T}
 
-The surface triangles cut into convex polygons, each lying in a single leaf of an octree.
+The part of a surface triangle that lies in a single leaf of an octree: a convex polygon.
 
 # Fields
-- `polygon`: vertices of each piece, in the same order around the normal as its triangle
-- `triangle`: number of the triangle each piece comes from
+- `polygon`: its vertices, in the same order around the normal as the triangle
+- `triangle`: number of the triangle it comes from
 """
-struct SurfacePieces{T <: Real}
-    polygon::Vector{Vector{SVector{3, T}}}
-    triangle::Vector{Int}
+struct SurfacePiece{T <: Real}
+    polygon::Vector{SVector{3, T}}
+    triangle::Int
 end
 
 """
-    cut_surface!(spatial_octree, triangle_octree) -> SurfacePieces
+    cut_surface!(spatial_octree, triangle_octree) -> Vector{SurfacePiece}
 
 Cut the triangles of `triangle_octree` with the leaves of `spatial_octree`.
 
@@ -39,7 +39,7 @@ function cut_surface!(spatial_octree::SpatialOctree{Int, T}, triangle_octree::Tr
     num_elements(spatial_octree) == 0 ||
         throw(ArgumentError("the element lists of `spatial_octree` are already in use"))
 
-    surface_pieces = SurfacePieces{T}([], [])
+    surface_pieces = SurfacePiece{T}[]
     root_box = 1
     for triangle_number in 1:num_triangles(triangle_octree)
         triangle_vertices = collect(_get_triangle_vertices(triangle_octree.index, triangle_number))
@@ -68,10 +68,8 @@ end
 
 "Store `polygon` as a new piece and record its number in `leaf`."
 function add_piece!(surface_pieces, spatial_octree, leaf, polygon, triangle_number)
-    push!(surface_pieces.polygon, polygon)
-    push!(surface_pieces.triangle, triangle_number)
-    piece_number = length(surface_pieces.polygon)
-    push!(spatial_octree.element_lists[leaf], piece_number)
+    push!(surface_pieces, SurfacePiece(polygon, triangle_number))
+    push!(spatial_octree.element_lists[leaf], length(surface_pieces))
     return
 end
 

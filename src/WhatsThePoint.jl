@@ -42,6 +42,8 @@ include("octree/triangle_octree.jl")
 include("octree/segment_quadtree.jl")
 include("octree/spacing_criterion.jl")
 include("octree/cut_surface.jl")
+include("octree/domain_octree.jl")
+export DomainOctree
 export TriangleOctree, num_leaves, num_triangles, has_consistent_normals
 export SegmentQuadtree, num_segments
 
